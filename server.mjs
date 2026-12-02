@@ -48,6 +48,8 @@ let page = null;
 let attached = false;      // true = 接管了用户已有的浏览器
 let running = false;
 let stopFlag = false;
+let loginAbort = false;    // true = 用户点了「暂停」，中断登录等待
+let paused = false;        // true = 当前处于暂停态
 let profile = { name: "", ok: false };
 let courseState = { "286": null, "309": null };
 
@@ -569,6 +571,8 @@ app.get("/api/state", (req, res) => {
  * 脚本只负责检测登录成功。
  */
 async function doOpenLogin() {
+  loginAbort = false;
+  paused = false;
   await ensureBrowser();
 
   await go("https://utalk.unipus.cn/page/homePage.html");
@@ -604,7 +608,18 @@ async function doOpenLogin() {
   // 轮询 5 分钟（手动登录可能慢一些）
   const t0 = Date.now();
   while (Date.now() - t0 < 300000) {
+    // 用户点了「暂停」→ 立刻退出，不报错
+    if (loginAbort) {
+      broadcast({ type: "paused" });
+      return { ok: false, paused: true, error: "已暂停" };
+    }
+
     await sleep(2000);
+
+    if (loginAbort) {
+      broadcast({ type: "paused" });
+      return { ok: false, paused: true, error: "已暂停" };
+    }
 
     n = await readName();
     if (n) {
@@ -646,6 +661,43 @@ app.post("/api/open-login", async (req, res) => {
   try {
     const r = await doOpenLogin();
     if (!r.ok) broadcast({ type: "login-fail", error: r.error || "登录未完成" });
+  } catch (e) {
+    broadcast({ type: "login-fail", error: String(e && e.message) });
+  }
+});
+
+/** 暂停：中断登录等待 + 关掉浏览器（不影响已登录的会话记录） */
+app.post("/api/pause", async (req, res) => {
+  loginAbort = true;
+  paused = true;
+  say("已暂停：停止登录等待并关闭浏览器", "warn");
+
+  // 给正在轮询的 doOpenLogin 一点时间退出
+  await new Promise((r) => setTimeout(r, 600));
+
+  // 接管模式下不关用户的浏览器，只解除引用
+  if (attached) {
+    ctx = null; page = null; attached = false;
+    say("已解除浏览器接管（你自己的窗口没关）", "warn");
+  } else {
+    try { await ctx?.close(); } catch (e) {}
+    ctx = null; page = null;
+  }
+
+  broadcast({ type: "paused" });
+  res.json({ ok: true, paused: true, attachedKept: false });
+});
+
+/** 继续：重新打开浏览器到登录页 */
+app.post("/api/resume", async (req, res) => {
+  loginAbort = false;
+  paused = false;
+  say("继续：正在重新打开登录页…", "warn");
+  res.json({ ok: true, resumed: true, async: true });
+
+  try {
+    const r = await doOpenLogin();
+    if (!r.ok && !r.paused) broadcast({ type: "login-fail", error: r.error || "登录未完成" });
   } catch (e) {
     broadcast({ type: "login-fail", error: String(e && e.message) });
   }

@@ -224,6 +224,8 @@
         <div class="btn-row" style="margin-bottom:14px">
           <button class="btn" id="btn-attach">接管已开的浏览器</button>
           <button class="btn ghost" id="btn-open">用验证码登录</button>
+          <button class="btn ghost" id="btn-pause" style="display:none">暂停（关浏览器）</button>
+          <button class="btn" id="btn-resume" style="display:none">继续（重新打开）</button>
           <button class="btn ghost" id="btn-reset" style="display:none">重新登录</button>
         </div>
 
@@ -441,6 +443,17 @@ function handle(m) {
       $('login-hint').innerHTML = m.hint || '浏览器已打开，请在窗口里完成登录';
       setLine($('login-status'), '等待你在浏览器窗口完成登录…', 'warn');
       setTop('等待登录', 'busy');
+      $('btn-pause').style.display = 'inline-block';
+      $('btn-resume').style.display = 'none';
+      break;
+
+    case 'paused':
+      setLine($('login-status'), '已暂停。浏览器已关闭，点「继续」重新打开登录页。', 'warn');
+      setTop('已暂停', '');
+      addLog('已暂停，浏览器已关闭', 'warn');
+      $('btn-pause').style.display = 'none';
+      $('btn-resume').style.display = 'inline-block';
+      $('login-hint').hidden = true;
       break;
 
     case 'manual-wait':
@@ -519,6 +532,8 @@ function handle(m) {
 
 function unlock(name) {
   $('btn-reset').style.display = 'inline-block';
+  $('btn-pause').style.display = 'none';
+  $('btn-resume').style.display = 'none';
   $('login-hint').hidden = true;
   setLine($('login-status'), `已登录：${name}`, 'ok');
   setLine($('run-status'), '可以开始刷课了');
@@ -530,6 +545,8 @@ function unlock(name) {
 
 function lock() {
   $('btn-reset').style.display = 'none';
+  $('btn-pause').style.display = 'none';
+  $('btn-resume').style.display = 'none';
   $('login-hint').hidden = true;
   $('btn-login').disabled = false;
   $('btn-login').textContent = '用账号密码登录';
@@ -544,6 +561,32 @@ function lock() {
   $('stLogin').textContent = '未登录';
   $('stLogin').style.fontSize = '15px';
 }
+
+/* ---------- 暂停 / 继续 ---------- */
+$('btn-pause').onclick = async () => {
+  $('btn-pause').disabled = true;
+  setLine($('login-status'), '正在暂停…', 'warn');
+  try {
+    await fetch('/api/pause', { method: 'POST' }).catch(() => {});
+  } finally {
+    $('btn-pause').disabled = false;
+  }
+};
+
+$('btn-resume').onclick = async () => {
+  $('btn-resume').disabled = true;
+  $('btn-resume').textContent = '正在打开…';
+  setLine($('login-status'), '正在重新打开浏览器…', 'warn');
+  setTop('启动中', 'busy');
+  try {
+    await fetch('/api/resume', { method: 'POST' }).catch(() => {});
+  } finally {
+    setTimeout(() => {
+      $('btn-resume').disabled = false;
+      $('btn-resume').textContent = '继续（重新打开）';
+    }, 3000);
+  }
+};
 
 /* ---------- 接管已开的浏览器 ---------- */
 $('btn-attach').onclick = async () => {
