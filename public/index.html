@@ -224,7 +224,7 @@
         <div class="btn-row" style="margin-bottom:14px">
           <button class="btn" id="btn-attach">接管已开的浏览器</button>
           <button class="btn ghost" id="btn-open">用验证码登录</button>
-          <button class="btn ghost" id="btn-pause" style="display:none">暂停（关浏览器）</button>
+          <button class="btn ghost" id="btn-pause" disabled title="先点「用验证码登录」，浏览器弹出后才能暂停">暂停（关浏览器）</button>
           <button class="btn" id="btn-resume" style="display:none">继续（重新打开）</button>
           <button class="btn ghost" id="btn-reset" style="display:none">重新登录</button>
         </div>
@@ -443,6 +443,7 @@ function handle(m) {
       $('login-hint').innerHTML = m.hint || '浏览器已打开，请在窗口里完成登录';
       setLine($('login-status'), '等待你在浏览器窗口完成登录…', 'warn');
       setTop('等待登录', 'busy');
+      $('btn-pause').disabled = false;
       $('btn-pause').style.display = 'inline-block';
       $('btn-resume').style.display = 'none';
       break;
@@ -532,7 +533,9 @@ function handle(m) {
 
 function unlock(name) {
   $('btn-reset').style.display = 'inline-block';
-  $('btn-pause').style.display = 'none';
+  $('btn-pause').style.display = 'inline-block';
+  $('btn-pause').disabled = true;
+  $('btn-pause').title = '已登录，不需要暂停';
   $('btn-resume').style.display = 'none';
   $('login-hint').hidden = true;
   setLine($('login-status'), `已登录：${name}`, 'ok');
@@ -545,7 +548,9 @@ function unlock(name) {
 
 function lock() {
   $('btn-reset').style.display = 'none';
-  $('btn-pause').style.display = 'none';
+  $('btn-pause').style.display = 'inline-block';
+  $('btn-pause').disabled = true;
+  $('btn-pause').title = '先点「用验证码登录」，浏览器弹出后才能暂停';
   $('btn-resume').style.display = 'none';
   $('login-hint').hidden = true;
   $('btn-login').disabled = false;
