@@ -1,0 +1,22 @@
+{
+  "name": "utalk-flush",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "外研社 Utalk 口语课程自动化 · 图形界面版",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "edge": "node -e \"console.log('请双击 启动Edge.bat')\""
+  },
+  "keywords": ["utalk", "unipus", "automation", "playwright"],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.0",
+    "playwright-core": "^1.48.0",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

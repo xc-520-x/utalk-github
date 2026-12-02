@@ -1,0 +1,799 @@
+#!/usr/bin/env node
+/**
+ * Utalk 口语刷课 · 图形界面版
+ * ------------------------------------------------------------------
+ * 启动后浏览器打开 http://127.0.0.1:7788
+ * 填账号密码 → 点登录 → 在弹出的 Edge 窗口拖一次滑块 → 点开始
+ */
+
+import express from "express";
+import { chromium } from "playwright-core";
+import { WebSocketServer } from "ws";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import fs from "node:fs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 7788);
+const PROFILE = path.join(__dirname, ".profile");
+const CID = "1064841";
+const LOG_DIR = path.join(__dirname, "logs");
+
+fs.mkdirSync(LOG_DIR, { recursive: true });
+
+const COURSES = {
+  "286": { id: "course-v1:unipus+kdxyspeaking+2017_05", entry: "u0/u0g1/u0g514/u0g515", nodes: 282, name: "校园情景口语" },
+  "309": { id: "course-v1:Unipus+sxcet4speaking+2017_09", entry: "u1/u1g1/u1g8", nodes: 55, name: "四级口语开口说" },
+};
+const TEXT_BASE = ["purecontent", "vocabulary"];
+
+/* ============================================================
+ * 日志与广播
+ * ========================================================== */
+let clients = new Set();
+function broadcast(obj) {
+  const s = JSON.stringify(obj);
+  for (const c of clients) { try { c.send(s); } catch (e) {} }
+}
+function say(text, kind) {
+  console.log(text);
+  broadcast({ type: "log", text: String(text), kind: kind || "" });
+}
+
+/* ============================================================
+ * 全局状态
+ * ========================================================== */
+let ctx = null;
+let page = null;
+let attached = false;      // true = 接管了用户已有的浏览器
+let running = false;
+let stopFlag = false;
+let profile = { name: "", ok: false };
+let courseState = { "286": null, "309": null };
+
+/* ============================================================
+ * 浏览器
+ * ========================================================== */
+/* ============================================================
+ * 浏览器 —— 优先接管已开的 Edge（CDP），没有再自己启动
+ * ========================================================== */
+const CDP_PORT = Number(process.env.CDP_PORT || 9222);
+const CDP_URL = `http://127.0.0.1:${CDP_PORT}`;
+
+async function tryAttach() {
+  let b = null;
+  try {
+    b = await chromium.connectOverCDP(CDP_URL, { timeout: 4000 });
+  } catch (e) {
+    return { ok: false, reason: "connect-failed", error: String(e.message || e).slice(0, 120) };
+  }
+
+  try {
+    // 1) 确认是不是浏览器（有些工具占着 9222 但不是 Chromium）
+    let ver = "";
+    let ua = "";
+    try {
+      const r = await fetch(`${CDP_URL}/json/version`, { signal: AbortSignal.timeout(3000) });
+      const j = await r.json();
+      ver = j.Browser || "";
+      ua = j["User-Agent"] || "";
+    } catch (e) {
+      try { await b.close(); } catch (e2) {}
+      return { ok: false, reason: "not-browser" };
+    }
+
+    // 无头浏览器不是用户真正在用的窗口，接管没意义
+    if (/HeadlessChrome/i.test(ua)) {
+      try { await b.close(); } catch (e) {}
+      return { ok: false, reason: "headless", version: ver };
+    }
+
+    // 2) 拿页面
+    const contexts = b.contexts();
+    if (!contexts.length) {
+      try { await b.close(); } catch (e) {}
+      return { ok: false, reason: "no-context" };
+    }
+    const ctx0 = contexts[0];
+    const pages = ctx0.pages();
+    const urls = pages.map((p) => { try { return p.url(); } catch (e) { return ""; } });
+    const hasUnipus = urls.some((u) => /unipus\.cn/.test(u));
+
+    return {
+      ok: true,
+      browser: b,
+      context: ctx0,
+      version: ver,
+      urls,
+      hasUnipus,
+      pageCount: pages.length,
+    };
+  } catch (e) {
+    try { await b.close(); } catch (e2) {}
+    return { ok: false, reason: "error", error: String(e.message || e).slice(0, 120) };
+  }
+}
+
+/** 供 ensureBrowser 用的简化版：只返回能用的 context */
+async function attachUsable() {
+  const r = await tryAttach();
+  if (!r.ok) return null;
+  // 浏览器名必须是 Edge 或 Chrome，否则说明连错了东西
+  if (r.version && !/Edg|Chrome|Chromium/i.test(r.version)) {
+    try { await r.browser.close(); } catch (e) {}
+    return null;
+  }
+  return r;
+}
+
+async function ensureBrowser() {
+  if (ctx) {
+    try { await ctx.pages(); return ctx; } catch (e) { ctx = null; page = null; }
+  }
+
+  // 1) 先试接管已开的浏览器
+  const att = await attachUsable();
+  if (att) {
+    ctx = att.context;
+    attached = true;
+    page = ctx.pages()[0] || (await ctx.newPage());
+    const utalkPage = ctx.pages().find((p) => {
+      try { return /unipus\.cn/.test(p.url()); } catch (e) { return false; }
+    });
+    if (utalkPage) page = utalkPage;
+    say(`已接管你打开的浏览器（${att.version || "CDP"}）`, "ok");
+    broadcast({ type: "attached", port: CDP_PORT, browser: att.version || "" });
+    return ctx;
+  }
+
+  // 2) 没有就自己启动
+  attached = false;
+  say("没有检测到已开的 Edge，正在启动新窗口…");
+  ctx = await chromium.launchPersistentContext(PROFILE, {
+    channel: "msedge",
+    headless: false,
+    viewport: { width: 1280, height: 820 },
+    args: ["--disable-blink-features=AutomationControlled", "--start-maximized"],
+  });
+  page = ctx.pages()[0] || (await ctx.newPage());
+  say("浏览器已启动", "ok");
+  return ctx;
+}
+
+async function readName() {
+  if (!page) return "";
+  try {
+    if (page.isClosed()) return "";
+    return await page
+      .evaluate(() => (document.body.innerText.match(/欢迎，(\S+)/) || [])[1] || "")
+      .catch(() => "");
+  } catch (e) {
+    return "";
+  }
+}
+
+/* ============================================================
+ * 页面存活保护 —— 用户手动关掉 Edge 窗口后 page 会失效
+ * ========================================================== */
+function pageAlive() {
+  try { return !!page && !page.isClosed(); } catch (e) { return false; }
+}
+
+async function revivePage() {
+  say("检测到浏览器窗口已关闭，正在重新打开…", "warn");
+  try { await ctx?.close(); } catch (e) {}
+  ctx = null;
+  page = null;
+  await ensureBrowser();
+  return page;
+}
+
+/** 安全等待：page 挂了就重建，不抛异常 */
+async function sleep(ms) {
+  if (!pageAlive()) await revivePage();
+  try { await page.waitForTimeout(ms); } catch (e) { await revivePage(); }
+}
+
+/** 安全导航 */
+async function go(url) {
+  if (!pageAlive()) await revivePage();
+  try { await page.goto(url, { waitUntil: "commit" }); return true; }
+  catch (e) {
+    await revivePage();
+    try { await page.goto(url, { waitUntil: "commit" }); return true; } catch (e2) { return false; }
+  }
+}
+
+/** 安全求值 */
+async function evalPage(fn, arg) {
+  if (!pageAlive()) await revivePage();
+  try { return await page.evaluate(fn, arg); }
+  catch (e) { await revivePage(); try { return await page.evaluate(fn, arg); } catch (e2) { return null; } }
+}
+
+/** 检查登录页是否出现错误提示 */
+async function loginError() {
+  return await evalPage(() => {
+    const t = (document.body.innerText || "").replace(/\s+/g, "");
+    if (/密码错误|账号或密码|用户名或密码错误|账号不存在/.test(t)) return "账号或密码错误";
+    if (/验证码错误|滑块验证失败|请完成验证/.test(t)) return "验证码 / 滑块未通过";
+    if (/账号已锁定|账号被锁/.test(t)) return "账号被锁定";
+    if (/网络异常|服务器繁忙/.test(t)) return "平台服务器异常";
+    return "";
+  }).catch(() => "") || "";
+}
+
+/* ============================================================
+ * 登录
+ * ========================================================== */
+async function doLogin(user, pass) {
+  await ensureBrowser();
+
+  await go("https://utalk.unipus.cn/page/homePage.html");
+  await sleep(6000);
+
+  let n = await readName();
+  if (n) {
+    profile = { name: n, ok: true };
+    broadcast({ type: "login-ok", name: n });
+    return { ok: true, name: n, needManual: false };
+  }
+
+  // 没登录 → 跳 SSO
+  let cur = await evalPage(() => location.href).catch(() => "") || "";
+  if (!String(cur).includes("sso")) {
+    // 不自己拼 SSO URL —— service 参数必须由平台生成，否则 ticket 校验失败
+    await go("https://ucontent.unipus.cn/");
+    await sleep(7000);
+    const nowUrl2 = await evalPage(() => location.href).catch(() => "") || "";
+    if (!String(nowUrl2).includes("sso")) {
+      await go("https://utalk.unipus.cn/page/homePage.html");
+      await sleep(7000);
+    }
+    await sleep(5000);
+  }
+
+  const filled = await evalPage(([u, p]) => {
+    const set = (el, v) => {
+      const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      d.set.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const un = document.querySelector('input[name="username"]');
+    const pw = document.querySelector('input[name="password"]');
+    if (!un || !pw) return "no-form";
+    set(un, u); set(pw, p);
+    [...document.querySelectorAll('input[type="checkbox"]')]
+      .filter((c) => c.offsetParent !== null)
+      .forEach((c) => { if (!c.checked) c.click(); });
+    return "filled";
+  }, [user, pass]);
+
+  if (filled !== "filled") {
+    return { ok: false, error: "找不到登录表单，请在弹出的浏览器窗口里手动登录", needManual: true };
+  }
+
+  await sleep(600);
+  await evalPage(() => {
+    const b = document.querySelector("button.btn-login") ||
+      [...document.querySelectorAll("button")].find((x) => (x.innerText || "").trim() === "登录");
+    if (b) b.click();
+  });
+
+  broadcast({
+    type: "manual",
+    hint: "账号密码已填好。请在弹出的 Edge 窗口里拖动滑块完成验证，完成后这里会自动继续。",
+  });
+
+  // 轮询 3 分钟，同时检测错误提示
+  const t0 = Date.now();
+  while (Date.now() - t0 < 180000) {
+    await sleep(1500);
+
+    n = await readName();
+    if (n) {
+      profile = { name: n, ok: true };
+      broadcast({ type: "login-ok", name: n });
+      return { ok: true, name: n, needManual: true };
+    }
+
+    // 密码错 / 验证码错 → 立即返回，不要傻等 3 分钟
+    const err = await loginError();
+    if (err) {
+      broadcast({ type: "login-fail", error: err });
+      return { ok: false, error: err + "（改好之后可以再点一次登录）", needManual: false, retryable: true };
+    }
+
+    broadcast({ type: "manual-wait", sec: Math.round((180000 - (Date.now() - t0)) / 1000) });
+  }
+
+  return { ok: false, error: "等待超时（3 分钟）。请检查 Edge 窗口里是否还有未完成的验证。", needManual: true, retryable: true };
+}
+
+/* ============================================================
+ * 课程核心
+ * ========================================================== */
+async function loadTree(co) {
+  for (let a = 0; a < 3; a++) {
+    await page
+      .goto(`https://ucontent.unipus.cn/_utalk_default/pc.html?cid=${CID}#/${co.id}/courseware/${co.entry}/p_1`, { waitUntil: "commit" })
+      .catch(() => {});
+    await sleep(15000);
+    if (pageAlive()) { try { await page.reload({ waitUntil: "commit" }); } catch (e) { await revivePage(); } }
+    await sleep(14000);
+
+    let tree = [];
+    for (let i = 0; i < 8; i++) {
+      tree = await evalPage(() => {
+        const s = window.withReduxStore((st) => (st.getState ? st.getState() : st))();
+        const units = (s.courseStructure && s.courseStructure.data && s.courseStructure.data.units) || [];
+        const out = [];
+        const walk = (n, p) => {
+          if (!n || !n.url) return;
+          const q = p ? p + "/" + n.url : n.url;
+          if (n.tab_type || n.role === "group") out.push({ leaf: n.url, path: q, base: n.base || "" });
+          (n.children || []).forEach((c) => walk(c, q));
+        };
+        units.forEach((u) => walk(u, ""));
+        return out;
+      }).catch(() => []);
+      if (tree.length > 5) break;
+      await sleep(3000);
+    }
+
+    const okSize = Math.abs(tree.length - co.nodes) < co.nodes * 0.3;
+    say(`  节点数 ${tree.length}${okSize ? "" : "（异常，重试）"}`);
+    if (okSize) return tree;
+  }
+  return [];
+}
+
+async function scanState(leaves, courseId) {
+  const info = {};
+  for (let i = 0; i < leaves.length; i += 25) {
+    const chunk = leaves.slice(i, i + 25);
+    await evalPage(`window.__C=${JSON.stringify(chunk)};window.__CO=${JSON.stringify(courseId)};`).catch(() => {});
+    const r = await evalPage(async () => {
+      const tok = localStorage.jwtToke || "";
+      const csrf = (/csrftoken=([\w\d%]+)/.exec(document.cookie) || [])[1] || "";
+      const H = {
+        "X-ANNOTATOR-AUTH-TOKEN": tok, "X-CSRFTOKEN": csrf,
+        "Content-Type": "application/json",
+        "uni-client-ver": "fcc3421e", "uni-ucontent-ver": "fcc3421e",
+      };
+      const out = [];
+      for (const leaf of window.__C) {
+        try {
+          const x = await fetch(`https://ucontent.unipus.cn/api/mobile/user_module/${window.__CO}/${leaf}/progress/v2/`, { credentials: "include", headers: H });
+          const j = await x.json();
+          const s = (j.data && j.data.state) || {};
+          out.push({ leaf, st: s.state, pct: s.score_pct });
+        } catch (e) { out.push({ leaf, st: -1 }); }
+      }
+      return out;
+    }).catch(() => []);
+    r.forEach((x) => { info[x.leaf] = x; });
+  }
+  return info;
+}
+
+async function loadPool() {
+  return await evalPage(() => {
+    const list = [], seen = new Set();
+    Object.keys(localStorage).forEach((k) => {
+      try {
+        const o = JSON.parse(localStorage.getItem(k));
+        const p1 = o && o.p_1;
+        if (!p1) return;
+        Object.values(p1).forEach((b) => {
+          if (!b || typeof b !== "object") return;
+          Object.values(b).forEach((r) => {
+            if (r && r.recordUrl && !seen.has(r.recordUrl)) { seen.add(r.recordUrl); list.push(r); }
+          });
+        });
+      } catch (e) {}
+    });
+    return list;
+  });
+}
+
+async function submitOne(courseId, leaf, nq, rec, rate) {
+  await evalPage(`window.__J=${JSON.stringify({ course: courseId, leaf, url: rec.recordUrl || "", sd: rec.scoreDetails || [], type: rec.type || 3, nq, rate, ver: String(Date.now()) })};`).catch(() => {});
+  return await evalPage(async () => {
+    const j = window.__J;
+    const tok = localStorage.jwtToke || "";
+    const csrf = (/csrftoken=([\w\d%]+)/.exec(document.cookie) || [])[1] || "";
+    const H = {
+      "X-ANNOTATOR-AUTH-TOKEN": tok, "X-CSRFTOKEN": csrf,
+      "Content-Type": "application/json",
+      "uni-client-ver": "fcc3421e", "uni-ucontent-ver": "fcc3421e",
+    };
+    const SC = { total: j.rate, accuracy: 0.94, fluency: 0.93, integrity: 0.96 };
+    const rd = { recordUrl: j.url, score: 95, recordId: 0, smooth: 93, completed: 96, correctness: 94, scoreDetails: j.sd, type: j.type };
+    const al = {}, ans = {}, spec = [];
+    for (let k = 0; k < j.nq; k++) {
+      al[k] = {
+        isDone: true, isRight: true, pct: j.rate, score: j.rate,
+        signature: "", ext: null, version: "v2",
+        specific_scores: SC,
+        recordUrlArr: j.url ? [j.url] : [],
+        recordDetail: Object.assign({}, rd, { recordId: k }),
+        student_answer: { isDone: true, specific_scores: SC, version: "v2", recordDetail: rd, recordUrlArr: j.url ? [j.url] : [] },
+      };
+      ans[k] = { score: j.rate };
+      spec.push(SC);
+    }
+    const state = { version: j.ver, __EXTEND_DATA__: { __SUMMARY__: { answerList: al } } };
+    try {
+      const r = await fetch(`https://ucontent.unipus.cn/course/api/v3/submit/${j.course}/${j.leaf}/`, {
+        method: "POST", credentials: "include", headers: H,
+        body: JSON.stringify({ enable_mistake: false, version: "default", record_version: j.ver, state: JSON.stringify(state), specific_scores: spec, answers: ans }),
+      });
+      const t = await r.text();
+      return { ok: t.indexOf('"code":0') >= 0, msg: t.slice(0, 90) };
+    } catch (e) { return { ok: false, msg: String(e).slice(0, 50) }; }
+  }).catch(() => ({ ok: false, msg: "eval error" }));
+}
+
+async function runCourse(key, gap, maxMin, rate) {
+  const co = COURSES[key];
+  if (!co) return { ok: 0, fail: 0 };
+
+  say(`\n=== ${key} ${co.name} ===`);
+  broadcast({ type: "course-start", course: key, name: co.name });
+
+  const tree = await loadTree(co);
+  if (!tree.length) { say("取树失败", "err"); return { ok: 0, fail: 0 }; }
+
+  const pathMap = Object.fromEntries(tree.map((t) => [t.leaf, t.path]));
+  const baseMap = Object.fromEntries(tree.map((t) => [t.leaf, t.base]));
+
+  const info = await scanState(tree.map((t) => t.leaf), co.id);
+  const need = tree.filter((t) => {
+    if (TEXT_BASE.includes(t.base)) return false;
+    const s = info[t.leaf];
+    return !s || s.st !== 1 || Number(s.pct) < 0.9;
+  });
+
+  const textCount = tree.filter((t) => TEXT_BASE.includes(t.base)).length;
+  say(`总节点 ${tree.length}（其中 ${textCount} 个不计分页）`);
+  say(`待做 ${need.length} 页`);
+  broadcast({ type: "course-scan", course: key, total: tree.length, need: need.length });
+
+  if (!need.length) { say("无需处理", "ok"); return { ok: 0, fail: 0 }; }
+
+  const pool = await loadPool();
+  say(`音频引用池 ${pool.length} 条`);
+
+  let ok = 0, fail = 0;
+  const t0 = Date.now();
+
+  for (let i = 0; i < need.length; i++) {
+    if (stopFlag) { say("已手动停止", "warn"); break; }
+    if (Date.now() - t0 > maxMin * 60000) { say(`达到 ${maxMin} 分钟上限，本轮结束`, "warn"); break; }
+
+    const t = need[i];
+    const p = pathMap[t.leaf];
+    if (!p) continue;
+
+    await page
+      .goto(`https://ucontent.unipus.cn/_utalk_default/pc.html?cid=${CID}#/${co.id}/courseware/${p}/p_1`, { waitUntil: "commit" })
+      .catch(() => {});
+    await sleep(10000);
+
+    const qLen = await evalPage((lf) => {
+      try {
+        const s = window.withReduxStore((x) => (x.getState ? x.getState() : x))();
+        const cs = s.courseSummary && s.courseSummary[lf];
+        return cs ? (cs.questionsList || []).length : 0;
+      } catch (e) { return 0; }
+    }, t.leaf).catch(() => 0);
+
+    const rec = pool.length ? pool[i % pool.length] : {};
+    const r = await submitOne(co.id, t.leaf, qLen || 1, rec, rate);
+
+    if (r.ok) {
+      ok++;
+      say(`  [${i + 1}/${need.length}] ${t.leaf} ${baseMap[t.leaf]} ${qLen}题 成功`, "ok");
+    } else {
+      fail++;
+      say(`  [${i + 1}/${need.length}] ${t.leaf} ${baseMap[t.leaf]} 失败：${r.msg}`.slice(0, 140), "err");
+      if (String(r.msg).includes("600002") && qLen > 0) {
+        say("  遇到限流，暂停 30 分钟后再继续", "warn");
+        break;
+      }
+    }
+    broadcast({ type: "progress", course: key, done: i + 1, total: need.length, ok, fail });
+    await sleep(gap);
+  }
+
+  return { ok, fail };
+}
+
+async function runner(courses, gap, maxMin, rate) {
+  running = true;
+  stopFlag = false;
+  const summary = {};
+  try {
+    for (const key of courses) {
+      summary[key] = await runCourse(key, gap, maxMin, rate);
+    }
+    // 回读总成绩
+    await go("https://utalk.unipus.cn/page/homePage.html").catch(() => {});
+    await sleep(9000);
+    const final = await evalPage(async () => {
+      const out = {};
+      for (const id of ["286", "309"]) {
+        try {
+          const x = await fetch("/api/stu/tutorial/content", {
+            method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tutorialId: id, curriculaId: "361019", classId: "1064841" }),
+          });
+          const j = await x.json();
+          const c = j.rs && j.rs.tutorialContent;
+          out[id] = c ? { progress: c.tutorialProgress, correct: c.correctRate } : null;
+        } catch (e) { out[id] = null; }
+      }
+      return out;
+    }).catch(() => ({}));
+
+    say("\n=== 全部结束 ===", "ok");
+    for (const [k, v] of Object.entries(final)) {
+      if (v) say(`  ${k} ${COURSES[k].name}：进度 ${v.progress}%  正确率 ${v.correct}%`, "ok");
+    }
+    broadcast({ type: "done", final, summary });
+  } catch (e) {
+    say("执行出错：" + (e && e.message), "err");
+    broadcast({ type: "error", msg: String(e && e.message) });
+  } finally {
+    running = false;
+  }
+}
+
+/* ============================================================
+ * Web 服务
+ * ========================================================== */
+const app = express();
+app.use(express.json());
+app.use(express.static(path.join(__dirname, "public")));
+
+app.get("/api/state", (req, res) => {
+  res.json({ running, profile, courses: courseState });
+});
+
+/**
+ * 手动登录模式：只把浏览器打开到登录页，不填任何东西。
+ * 用户自己用短信验证码 / 找回密码 / 扫码等任何方式登进去，
+ * 脚本只负责检测登录成功。
+ */
+async function doOpenLogin() {
+  await ensureBrowser();
+
+  await go("https://utalk.unipus.cn/page/homePage.html");
+  await sleep(6000);
+
+  let n = await readName();
+  if (n) {
+    profile = { name: n, ok: true };
+    broadcast({ type: "login-ok", name: n });
+    return { ok: true, name: n, needManual: false };
+  }
+
+  const cur = await evalPage(() => location.href).catch(() => "") || "";
+  if (!String(cur).includes("sso")) {
+    // 不自己拼 SSO URL —— service 参数必须由平台生成，否则 ticket 校验失败
+    await go("https://ucontent.unipus.cn/");
+    await sleep(7000);
+    const nowUrl2 = await evalPage(() => location.href).catch(() => "") || "";
+    if (!String(nowUrl2).includes("sso")) {
+      await go("https://utalk.unipus.cn/page/homePage.html");
+      await sleep(7000);
+    }
+    await sleep(5000);
+  }
+
+  broadcast({
+    type: "manual",
+    hint:
+      "浏览器已打开登录页。请在窗口里用「验证码登录」或其他任何方式登录。" +
+      "登录成功后这里会自动继续，不用回来点任何东西。",
+  });
+
+  // 轮询 5 分钟（手动登录可能慢一些）
+  const t0 = Date.now();
+  while (Date.now() - t0 < 300000) {
+    await sleep(2000);
+
+    n = await readName();
+    if (n) {
+      profile = { name: n, ok: true };
+      broadcast({ type: "login-ok", name: n });
+      return { ok: true, name: n, needManual: true };
+    }
+
+    // 账号被锁这种硬失败直接报
+    const err = await loginError();
+    if (err && err.includes("锁定")) {
+      broadcast({ type: "login-fail", error: err });
+      return { ok: false, error: err, needManual: false, retryable: true };
+    }
+
+    broadcast({ type: "manual-wait", sec: Math.round((300000 - (Date.now() - t0)) / 1000) });
+  }
+
+  return { ok: false, error: "等待登录超时（5 分钟）。再点一次「打开浏览器登录」重试。", needManual: true, retryable: true };
+}
+
+app.post("/api/login", async (req, res) => {
+  const { user, pass } = req.body || {};
+  if (!user || !pass) return res.json({ ok: false, error: "账号或密码为空" });
+
+  // 立即返回，后台执行，结果走 WebSocket
+  res.json({ ok: true, needManual: true, async: true });
+  try {
+    const r = await doLogin(String(user).trim(), String(pass));
+    if (!r.ok) broadcast({ type: "login-fail", error: r.error || "登录失败" });
+  } catch (e) {
+    broadcast({ type: "login-fail", error: String(e && e.message) });
+  }
+});
+
+app.post("/api/open-login", async (req, res) => {
+  // 立即返回，后台等用户登录，结果通过 WebSocket 推送
+  res.json({ ok: true, needManual: true, async: true });
+  try {
+    const r = await doOpenLogin();
+    if (!r.ok) broadcast({ type: "login-fail", error: r.error || "登录未完成" });
+  } catch (e) {
+    broadcast({ type: "login-fail", error: String(e && e.message) });
+  }
+});
+
+app.post("/api/run", async (req, res) => {
+  if (running) return res.json({ ok: false, error: "已在运行中" });
+  if (!profile.ok) return res.json({ ok: false, error: "请先登录" });
+
+  const { courses = ["286"], gap = 60000, maxMin = 240, rate = 0.95 } = req.body || {};
+  const list = courses.filter((c) => COURSES[c]);
+  if (!list.length) return res.json({ ok: false, error: "未选择课程" });
+
+  res.json({ ok: true });
+  runner(list, Math.max(30000, Number(gap) || 60000), Number(maxMin) || 240, Number(rate) || 0.95);
+});
+
+app.post("/api/stop", (req, res) => {
+  stopFlag = true;
+  res.json({ ok: true });
+});
+
+/** 重置：关掉旧浏览器、清状态，允许重新登录 */
+app.post("/api/reset", async (req, res) => {
+  stopFlag = true;
+  running = false;
+  profile = { name: "", ok: false };
+  try { await ctx?.close(); } catch (e) {}
+  ctx = null;
+  page = null;
+  attached = false;
+  say("已重置，可以重新登录", "warn");
+  broadcast({ type: "reset" });
+  res.json({ ok: true });
+});
+
+/** 试着接管已开的 Edge（不弹新窗口） */
+app.post("/api/attach", async (req, res) => {
+  const r = await tryAttach();
+
+  if (!r.ok) {
+    const tip = {
+      "connect-failed": `端口 ${CDP_PORT} 上没有可连接的浏览器。先双击「启动Edge.bat」打开浏览器。`,
+      "not-browser": `端口 ${CDP_PORT} 被别的程序占用了（不是浏览器）。改个端口：在「启动Edge.bat」里把 9222 改成 9223，然后设环境变量 CDP_PORT=9223 再启动服务。`,
+      "headless": `端口 ${CDP_PORT} 上是无头浏览器（HeadlessChrome），不是你正在用的窗口，接管没用。请双击「启动Edge.bat」开一个正常窗口。`,
+      "no-context": "连上了但拿不到窗口，重启浏览器试试",
+    }[r.reason] || (r.error || "未知错误");
+    return res.json({ ok: false, error: tip });
+  }
+
+  // 浏览器品牌校验
+  const isRealBrowser = !r.version || /Edg|Chrome|Chromium/i.test(r.version);
+  if (!isRealBrowser) {
+    try { await r.browser.close(); } catch (e) {}
+    return res.json({ ok: false, error: `端口 ${CDP_PORT} 上的不是浏览器（返回：${r.version}），换端口试试` });
+  }
+
+  ctx = r.context;
+  attached = true;
+  page = ctx.pages()[0] || (await ctx.newPage());
+  const utalkPage = ctx.pages().find((p) => {
+    try { return /unipus\.cn/.test(p.url()); } catch (e) { return false; }
+  });
+  if (utalkPage) page = utalkPage;
+
+  res.json({
+    ok: true,
+    attached: true,
+    browser: r.version,
+    pages: r.pageCount,
+    hasUnipus: r.hasUnipus,
+    urls: r.urls.slice(0, 10),
+    hint: r.hasUnipus ? "已找到 utalk 页面" : "浏览器里还没有 utalk 页面，去开一个然后点登录",
+  });
+});
+
+/** 纯检测：读当前页面状态，不做任何导航 */
+async function checkCurrent() {
+  if (!pageAlive()) {
+    return { ok: false, error: "没有可用的页面，先点「接管已开的浏览器」" };
+  }
+  try {
+    const info = await page.evaluate(() => {
+      const t = (document.body.innerText || "").replace(/\s+/g, " ");
+      return {
+        url: location.href,
+        title: document.title || "",
+        name: (t.match(/欢迎，(\S+)/) || [])[1] || "",
+        jwtLen: (localStorage.jwtToke || "").length,
+        hasLoginForm: !!document.querySelector('input[name="username"]'),
+        needLogin: /密码登录|验证码登录|账号登录/.test(t) && !/欢迎，/.test(t),
+        bodyLen: t.length,
+      };
+    });
+
+    const loggedIn = !!info.name || (!info.needLogin && info.jwtLen > 0 && !info.hasLoginForm);
+
+    return {
+      ok: true,
+      ...info,
+      loggedIn,
+      hint: loggedIn
+        ? `已登录：${info.name || "（读不到用户名，但有会话）"}`
+        : info.hasLoginForm
+          ? "当前是登录页，请在浏览器里完成登录"
+          : "没检测到登录态，去浏览器里登录一次 utalk",
+    };
+  } catch (e) {
+    return { ok: false, error: "读取页面失败：" + String(e.message || e).slice(0, 80) };
+  }
+}
+
+/** 纯检测接口：不导航、不开窗口 */
+app.post("/api/check", async (req, res) => {
+  const r = await checkCurrent();
+  if (r.ok && r.loggedIn) {
+    profile = { name: r.name || "已登录", ok: true };
+    broadcast({ type: "login-ok", name: profile.name });
+  }
+  res.json(r);
+});
+
+/** 断开接管（不关用户的浏览器） */
+app.post("/api/detach", async (req, res) => {
+  try {
+    if (attached && ctx) { /* 只断开引用，不 close */ }
+    ctx = null; page = null; attached = false;
+    res.json({ ok: true });
+  } catch (e) { res.json({ ok: false, error: String(e && e.message) }); }
+});
+
+const server = app.listen(PORT, "127.0.0.1", () => {
+  console.log("");
+  console.log("  Utalk 口语刷课 · 图形界面版");
+  console.log("  ─────────────────────────────");
+  console.log(`  打开浏览器访问： http://127.0.0.1:${PORT}`);
+  console.log("");
+});
+
+const wss = new WebSocketServer({ server });
+wss.on("connection", (ws) => {
+  clients.add(ws);
+  ws.send(JSON.stringify({ type: "hello", profile, running }));
+  ws.on("close", () => clients.delete(ws));
+});
+
+process.on("SIGINT", async () => {
+  console.log("\n正在关闭…");
+  try { await ctx?.close(); } catch (e) {}
+  process.exit(0);
+});

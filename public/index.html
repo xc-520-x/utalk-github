@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Utalk 刷课面板</title>
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#121721; --panel2:#161c27; --line:#222b3a;
+    --txt:#c9d4e3; --dim:#6b7a90; --white:#e8eef7;
+    --blue:#3b82f6; --green:#22c55e; --amber:#f59e0b; --red:#ef4444;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font:13px/1.65 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+    background:var(--bg); color:var(--txt); height:100vh; overflow:hidden;
+  }
+  button{font-family:inherit;cursor:pointer;border:none;outline:none}
+  input,select{font-family:inherit;outline:none}
+
+  /* ============ 布局 ============ */
+  .app{display:grid;grid-template-columns:196px 1fr;grid-template-rows:52px 1fr;height:100vh}
+
+  /* 顶栏 */
+  .topbar{
+    grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:0 18px;
+    background:var(--panel);border-bottom:1px solid var(--line);
+  }
+  .logo{font-size:15px;font-weight:600;color:var(--white);letter-spacing:.3px}
+  .logo span{color:var(--blue)}
+  .topbar .spacer{flex:1}
+  .pill{
+    display:flex;align-items:center;gap:7px;padding:5px 12px;border-radius:16px;
+    background:var(--panel2);font-size:12px;color:var(--dim);border:1px solid var(--line);
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+  .dot.on{background:var(--green);box-shadow:0 0 8px var(--green)}
+  .dot.busy{background:var(--amber);animation:blink 1.1s infinite}
+  @keyframes blink{50%{opacity:.25}}
+
+  /* 侧栏 */
+  .side{
+    background:var(--panel);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;padding:10px 0;
+  }
+  .nav{display:flex;flex-direction:column;gap:2px;padding:0 8px}
+  .nav-item{
+    display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:7px;
+    color:var(--dim);font-size:13px;cursor:pointer;transition:.14s;user-select:none;
+  }
+  .nav-item:hover{background:var(--panel2);color:var(--txt)}
+  .nav-item.active{background:#1b2739;color:var(--white);font-weight:500}
+  .nav-item.active::before{
+    content:'';position:absolute;left:0;width:3px;height:18px;border-radius:0 2px 2px 0;background:var(--blue);
+  }
+  .nav-item{position:relative}
+  .nav-item .ico{width:16px;text-align:center;opacity:.8;font-size:13px}
+  .side-foot{margin-top:auto;padding:12px 16px;font-size:11px;color:#3f4c60;line-height:1.8}
+
+  /* 主体 */
+  .main{overflow-y:auto;padding:20px}
+  .main::-webkit-scrollbar{width:9px}
+  .main::-webkit-scrollbar-thumb{background:#243044;border-radius:5px}
+  .main::-webkit-scrollbar-track{background:transparent}
+
+  .page{display:none}
+  .page.active{display:block}
+
+  .page-title{font-size:16px;font-weight:600;color:var(--white);margin-bottom:4px}
+  .page-desc{font-size:12px;color:var(--dim);margin-bottom:18px}
+
+  /* 卡片 */
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:16px 18px;margin-bottom:14px;
+  }
+  .card-hd{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+  .card-hd h3{font-size:13px;font-weight:600;color:var(--white)}
+  .card-hd .hint{font-size:11px;color:var(--dim);margin-left:auto}
+
+  /* 统计格 */
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+  .stat{
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;
+  }
+  .stat .k{font-size:11px;color:var(--dim);margin-bottom:6px}
+  .stat .v{font-size:20px;font-weight:600;color:var(--white);font-variant-numeric:tabular-nums}
+  .stat .v small{font-size:12px;font-weight:400;color:var(--dim);margin-left:3px}
+
+  /* 课程卡 */
+  .courses{display:grid;grid-template-columns:repeat(auto-fill,minmax(238px,1fr));gap:12px}
+  .cc{
+    background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+    padding:15px 16px;transition:.16s;cursor:pointer;
+  }
+  .cc:hover{border-color:#2d3d55}
+  .cc.on{border-color:var(--blue);background:#141d2b}
+  .cc-top{display:flex;align-items:flex-start;gap:10px;margin-bottom:12px}
+  .cc-chk{
+    width:17px;height:17px;border-radius:5px;border:1.5px solid #3a4a61;
+    display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px;
+    font-size:11px;color:#0b0e14;transition:.14s;
+  }
+  .cc.on .cc-chk{background:var(--blue);border-color:var(--blue)} .cc.on .cc-chk::after{content:'✓';color:#fff;font-weight:700}
+  .cc-name{font-size:13px;font-weight:500;color:var(--white);line-height:1.4}
+  .cc-id{font-size:11px;color:var(--dim);margin-top:2px}
+  .cc-bar{height:4px;background:#2a3444;border-radius:2px;overflow:hidden;margin-bottom:8px}
+  .cc-bar i{display:block;height:100%;background:var(--blue);width:0;transition:width .35s}
+  .cc-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--dim)}
+  .cc-meta b{color:var(--txt);font-weight:500}
+
+  /* 按钮 */
+  .btn{
+    padding:9px 17px;border-radius:7px;font-size:13px;font-weight:500;transition:.14s;
+    background:var(--blue);color:#fff;
+  }
+  .btn:hover:not(:disabled){filter:brightness(1.12)}
+  .btn:disabled{background:#232d3d;color:#4a5a70;cursor:not-allowed}
+  .btn.ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}
+  .btn.ghost:hover:not(:disabled){background:var(--panel2)}
+  .btn.danger{background:var(--red)}
+  .btn.sm{padding:6px 13px;font-size:12px}
+  .btn-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+
+  /* 表单 */
+  .form{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .form.one{grid-template-columns:1fr}
+  .field label{display:block;font-size:11px;color:var(--dim);margin-bottom:6px}
+  .field input{
+    width:100%;padding:9px 12px;background:#0d1119;border:1px solid var(--line);
+    border-radius:7px;color:var(--txt);font-size:13px;
+  }
+  .field input:focus{border-color:var(--blue);background:#0f1520}
+  .field .sub{font-size:11px;color:#4d5a6e;margin-top:5px}
+
+  /* 提示条 */
+  .note{
+    display:flex;gap:9px;padding:11px 14px;border-radius:8px;font-size:12px;line-height:1.7;
+    background:#12202f;border-left:3px solid var(--blue);color:#8fb4dd;
+  }
+  .note.warn{background:#241d10;border-color:var(--amber);color:#d5a85a}
+  .note.warn{background:#241d10;border-color:var(--amber);color:#d5a85a}
+  .note.err{background:#241314;border-color:var(--red);color:#e8888a}
+  .note.ok{background:#0f2118;border-color:var(--green);color:#7ed09a}
+  .note[hidden]{display:none}
+
+  /* 日志终端 */
+  .term{
+    background:#070a0f;border:1px solid var(--line);border-radius:9px;
+    height:calc(100vh - 250px);min-height:340px;overflow-y:auto;padding:14px 16px;
+    font:12px/1.75 "Cascadia Code",Consolas,"SF Mono",monospace;
+    white-space:pre-wrap;word-break:break-all;color:#8b9bb0;
+  }
+  .term::-webkit-scrollbar{width:9px}
+  .term::-webkit-scrollbar-thumb{background:#1e2836;border-radius:5px}
+  .term .t-ok{color:#4ade80} .term .t-err{color:#f87171}
+  .term .t-warn{color:#fbbf24} .term .t-sys{color:#4a5a70}
+  .term .ts{color:#334155;margin-right:7px}
+
+  /* 进度条 */
+  .prog{height:6px;background:#1a2331;border-radius:3px;overflow:hidden;margin-top:12px}
+  .prog i{display:block;height:100%;background:linear-gradient(90deg,#3b82f6,#22c55e);width:0;transition:width .35s}
+
+  /* 状态行 */
+  .statusline{
+    display:flex;align-items:center;gap:8px;padding:9px 14px;border-radius:8px;
+    background:var(--panel2);font-size:12px;color:var(--dim);margin-top:12px;
+  }
+  .statusline.ok{background:#0f2118;color:#7ed09a}
+  .statusline.warn{background:#241d10;color:#d5a85a}
+  .statusline.err{background:#241314;color:#e8888a}
+
+  @media(max-width:720px){
+    .app{grid-template-columns:1fr}
+    .side{display:none}
+    .stats{grid-template-columns:1fr 1fr}
+    .form{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- 顶栏 -->
+  <div class="topbar">
+    <div class="logo">Utalk <span>刷课面板</span></div>
+    <div class="spacer"></div>
+    <div class="pill" id="topStatus"><span class="dot" id="topDot"></span><span id="topText">未登录</span></div>
+  </div>
+
+  <!-- 侧栏 -->
+  <div class="side">
+    <div class="nav">
+      <div class="nav-item active" data-page="dash"><span class="ico">▤</span>仪表盘</div>
+      <div class="nav-item" data-page="run"><span class="ico">▷</span>开始刷课</div>
+      <div class="nav-item" data-page="log"><span class="ico">≡</span>运行日志</div>
+      <div class="nav-item" data-page="conf"><span class="ico">⚙</span>设置</div>
+    </div>
+    <div class="side-foot">
+      v2.0 · 本地运行<br>数据不外传
+    </div>
+  </div>
+
+  <!-- 主区域 -->
+  <div class="main">
+
+    <!-- ============ 仪表盘 ============ -->
+    <div class="page active" id="page-dash">
+      <div class="page-title">仪表盘</div>
+      <div class="page-desc">登录状态、课程进度、当前任务一览</div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">登录状态</div><div class="v" id="stLogin" style="font-size:15px">未登录</div></div>
+        <div class="stat"><div class="k">286 进度</div><div class="v" id="st286">—</div></div>
+        <div class="stat"><div class="k">309 进度</div><div class="v" id="st309">—</div></div>
+        <div class="stat"><div class="k">本轮已提交</div><div class="v" id="stDone">0<small>页</small></div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>账号</h3></div>
+
+        <div class="note" id="login-hint" hidden></div>
+
+        <div class="btn-row" style="margin-bottom:14px">
+          <button class="btn" id="btn-attach">接管已开的浏览器</button>
+          <button class="btn ghost" id="btn-open">用验证码登录</button>
+          <button class="btn ghost" id="btn-reset" style="display:none">重新登录</button>
+        </div>
+
+        <div class="note" style="margin-bottom:14px">
+          推荐流程：先双击 <b>启动Edge.bat</b> 打开浏览器 → 在里面登录一次 utalk → 回来点「接管已开的浏览器」。
+          之后每次刷课都不会再弹新窗口，也不用重新登录。
+        </div>
+
+        <div class="form" id="pwdForm">
+          <div class="field">
+            <label>账号（手机号）</label>
+            <input type="text" id="user" autocomplete="username" placeholder="选填，仅密码登录用">
+          </div>
+          <div class="field">
+            <label>密码</label>
+            <input type="password" id="pass" autocomplete="current-password" placeholder="选填">
+          </div>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn ghost" id="btn-login">用账号密码登录</button>
+          <span style="font-size:11px;color:#4d5a6e">不记得密码就用上面的验证码登录</span>
+        </div>
+
+        <div class="statusline" id="login-status">点「用验证码登录」开始</div>
+      </div>
+    </div>
+
+    <!-- ============ 开始刷课 ============ -->
+    <div class="page" id="page-run">
+      <div class="page-title">开始刷课</div>
+      <div class="page-desc">勾选要刷的课程，点开始。中途随时可以停。</div>
+
+      <div class="courses" id="courses">
+        <div class="cc on" data-key="286">
+          <div class="cc-top">
+            <div class="cc-chk"></div>
+            <div>
+              <div class="cc-name">286 校园情景口语</div>
+              <div class="cc-id">kdxyspeaking · 282 节点</div>
+            </div>
+          </div>
+          <div class="cc-bar"><i id="bar286"></i></div>
+          <div class="cc-meta"><span>进度 <b id="m286">—</b></span><span>待做 <b id="n286">—</b></span></div>
+        </div>
+
+        <div class="cc" data-key="309">
+          <div class="cc-top">
+            <div class="cc-chk"></div>
+            <div>
+              <div class="cc-name">309 四级口语开口说</div>
+              <div class="cc-id">sxcet4speaking · 55 节点</div>
+            </div>
+          </div>
+          <div class="cc-bar"><i id="bar309"></i></div>
+          <div class="cc-meta"><span>进度 <b id="m309">—</b></span><span>待做 <b id="n309">—</b></span></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="card-hd"><h3>执行</h3><span class="hint" id="runHint">未开始</span></div>
+        <div class="btn-row">
+          <button class="btn" id="btn-run">开始刷课</button>
+          <button class="btn danger" id="btn-stop" style="display:none">停止</button>
+        </div>
+        <div class="prog" id="prog" hidden><i></i></div>
+        <div class="statusline" id="run-status">等待登录完成</div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>实时输出</h3><span class="hint">最近 200 行</span></div>
+        <div class="term" id="log"><span class="t-sys">日志会显示在这里…</span></div>
+      </div>
+    </div>
+
+    <!-- ============ 日志 ============ -->
+    <div class="page" id="page-log">
+      <div class="page-title">运行日志</div>
+      <div class="page-desc">完整输出，可复制</div>
+      <div class="term" id="logFull" style="height:calc(100vh - 190px)"></div>
+    </div>
+
+    <!-- ============ 设置 ============ -->
+    <div class="page" id="page-conf">
+      <div class="page-title">设置</div>
+      <div class="page-desc">一般不用改，默认值就是安全值</div>
+
+      <div class="card">
+        <div class="card-hd"><h3>执行参数</h3></div>
+        <div class="form">
+          <div class="field">
+            <label>每页间隔（毫秒）</label>
+            <input type="number" id="gap" value="60000" min="30000" step="5000">
+            <div class="sub">低于 60000 容易触发平台限流</div>
+          </div>
+          <div class="field">
+            <label>单次上限（分钟）</label>
+            <input type="number" id="maxmin" value="240" min="10" step="10">
+            <div class="sub">跑满自动停，下次继续</div>
+          </div>
+          <div class="field">
+            <label>目标分数（0.95 = 95 分）</label>
+            <input type="number" id="rate" value="0.95" min="0.5" max="1" step="0.01">
+            <div class="sub">建议 0.90–0.98</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>维护</h3></div>
+        <div class="btn-row">
+          <button class="btn ghost" id="btn-reload">重新检测登录状态</button>
+          <button class="btn ghost" id="btn-clear">清空日志</button>
+        </div>
+        <div class="note" style="margin-top:14px">
+          登录态保存在 <code>.profile</code> 目录。卡住时点「重新登录」会关掉浏览器重开。
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const logs = [];          // 全量日志
+let curPage = 'dash';
+
+/* ---------- 导航 ---------- */
+document.querySelectorAll('.nav-item').forEach(el => {
+  el.onclick = () => {
+    document.querySelectorAll('.nav-item').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.page').forEach(x => x.classList.remove('active'));
+    el.classList.add('active');
+    curPage = el.dataset.page;
+    $('page-' + curPage).classList.add('active');
+    if (curPage === 'log') renderFullLog();
+  };
+});
+
+/* ---------- 日志 ---------- */
+function addLog(text, kind) {
+  const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  logs.push({ t, text, kind });
+  if (logs.length > 800) logs.shift();
+
+  // 两个终端都更新
+  [$('log'), $('logFull')].forEach(box => {
+    if (!box) return;
+    if (box.dataset.empty !== '0') { box.innerHTML = ''; box.dataset.empty = '0'; }
+    const d = document.createElement('div');
+    if (kind) d.className = 't-' + kind;
+    d.innerHTML = `<span class="ts">${t}</span>${esc(text)}`;
+    box.appendChild(d);
+    box.scrollTop = box.scrollHeight;
+  });
+}
+function renderFullLog() {
+  const box = $('logFull');
+  if (!box) return;
+  box.innerHTML = logs.length
+    ? logs.map(l => `<div class="${l.kind ? 't-' + l.kind : ''}"><span class="ts">${l.t}</span>${esc(l.text)}</div>`).join('')
+    : '<span class="t-sys">暂无日志</span>';
+  box.scrollTop = box.scrollHeight;
+}
+function esc(s) {
+  return String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+}
+
+/* ---------- 状态 ---------- */
+function setLine(el, text, kind) {
+  el.textContent = text;
+  el.className = 'statusline' + (kind ? ' ' + kind : '');
+}
+function setTop(text, state) {
+  $('topText').textContent = text;
+  $('topDot').className = 'dot' + (state ? ' ' + state : '');
+}
+
+/* ---------- 课程卡勾选 ---------- */
+document.querySelectorAll('.cc').forEach(el => {
+  el.onclick = () => el.classList.toggle('on');
+});
+function pickedCourses() {
+  return [...document.querySelectorAll('.cc.on')].map(el => el.dataset.key);
+}
+
+/* ---------- WebSocket ---------- */
+let ws;
+function connect() {
+  ws = new WebSocket(`ws://${location.host}`);
+  ws.onopen = () => addLog('已连接到本地服务', 'sys');
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    handle(m);
+  };
+  ws.onclose = () => {
+    addLog('连接断开，3 秒后重连…', 'warn');
+    setTop('连接断开', '');
+    setTimeout(connect, 3000);
+  };
+}
+
+function handle(m) {
+  switch (m.type) {
+    case 'hello':
+      if (m.profile && m.profile.ok) unlock(m.profile.name);
+      break;
+
+    case 'log':
+      addLog(m.text, m.kind);
+      break;
+
+    case 'manual':
+      $('login-hint').hidden = false;
+      $('login-hint').innerHTML = m.hint || '浏览器已打开，请在窗口里完成登录';
+      setLine($('login-status'), '等待你在浏览器窗口完成登录…', 'warn');
+      setTop('等待登录', 'busy');
+      break;
+
+    case 'manual-wait':
+      setLine($('login-status'), `等待登录，剩余 ${m.sec} 秒…`, 'warn');
+      break;
+
+    case 'login-ok':
+      unlock(m.name);
+      break;
+
+    case 'login-fail':
+      addLog('登录失败：' + m.error, 'err');
+      setLine($('login-status'), m.error, 'err');
+      $('login-hint').hidden = true;
+      $('btn-login').disabled = false;
+      $('btn-login').textContent = '用账号密码登录';
+      $('btn-open').disabled = false;
+      $('btn-open').textContent = '用验证码登录';
+      $('btn-reset').style.display = 'inline-block';
+      setTop('未登录', '');
+      break;
+
+    case 'reset':
+      lock();
+      setLine($('login-status'), '已重置，请重新登录', 'warn');
+      addLog('已重置', 'warn');
+      break;
+
+    case 'course-start':
+      addLog(`=== ${m.course} ${m.name} ===`, 'sys');
+      setLine($('run-status'), `${m.course} ${m.name} 开始…`);
+      setTop(`运行中 ${m.course}`, 'busy');
+      break;
+
+    case 'course-scan':
+      addLog(`${m.course}：共 ${m.total} 节点，待做 ${m.need} 页`, 'sys');
+      const nEl = $('n' + m.course); if (nEl) nEl.textContent = m.need;
+      $('prog').hidden = false;
+      break;
+
+    case 'progress': {
+      const pct = m.total ? Math.round((m.done / m.total) * 100) : 0;
+      $('prog').querySelector('i').style.width = pct + '%';
+      const bar = $('bar' + m.course); if (bar) bar.style.width = pct + '%';
+      $('stDone').innerHTML = m.done + '<small>页</small>';
+      setLine($('run-status'), `${m.course}：${m.done}/${m.total}（${pct}%） 成功 ${m.ok} / 失败 ${m.fail}`);
+      $('runHint').textContent = `运行中 ${pct}%`;
+      break;
+    }
+
+    case 'done':
+      setLine($('run-status'), '全部完成', 'ok');
+      $('runHint').textContent = '已完成';
+      $('btn-stop').style.display = 'none';
+      $('btn-run').disabled = false;
+      setTop('已完成', 'on');
+      if (m.final) {
+        for (const [k, v] of Object.entries(m.final)) {
+          if (!v) continue;
+          addLog(`${k}：进度 ${v.progress}%  正确率 ${v.correct}%`, 'ok');
+          const s = $('st' + k); if (s) s.innerHTML = v.progress + '<small>%</small>';
+          const mm = $('m' + k); if (mm) mm.textContent = v.correct + '%';
+        }
+      }
+      break;
+
+    case 'error':
+      addLog('错误：' + m.msg, 'err');
+      setLine($('run-status'), m.msg, 'err');
+      $('btn-run').disabled = false;
+      $('btn-stop').style.display = 'none';
+      setTop('出错', '');
+      break;
+  }
+}
+
+function unlock(name) {
+  $('btn-reset').style.display = 'inline-block';
+  $('login-hint').hidden = true;
+  setLine($('login-status'), `已登录：${name}`, 'ok');
+  setLine($('run-status'), '可以开始刷课了');
+  setTop(name, 'on');
+  $('stLogin').textContent = name;
+  $('stLogin').style.fontSize = '15px';
+  addLog(`登录成功：${name}`, 'ok');
+}
+
+function lock() {
+  $('btn-reset').style.display = 'none';
+  $('login-hint').hidden = true;
+  $('btn-login').disabled = false;
+  $('btn-login').textContent = '用账号密码登录';
+  $('btn-open').disabled = false;
+  $('btn-open').textContent = '用验证码登录';
+  $('btn-run').disabled = false;
+  $('btn-stop').style.display = 'none';
+  $('prog').hidden = true;
+  $('prog').querySelector('i').style.width = '0%';
+  setLine($('run-status'), '等待登录完成');
+  setTop('未登录', '');
+  $('stLogin').textContent = '未登录';
+  $('stLogin').style.fontSize = '15px';
+}
+
+/* ---------- 接管已开的浏览器 ---------- */
+$('btn-attach').onclick = async () => {
+  $('btn-attach').disabled = true;
+  $('btn-attach').textContent = '正在连接…';
+  setLine($('login-status'), '正在尝试接管已打开的浏览器…', 'warn');
+  setTop('连接中', 'busy');
+
+  try {
+    const r = await fetch('/api/attach', { method: 'POST' }).then((x) => x.json());
+
+    if (!r.ok) {
+      setLine($('login-status'), r.error, 'err');
+      addLog('接管失败：' + r.error, 'err');
+      setTop('未连接', '');
+      return;
+    }
+
+    addLog(`已接管：${r.browser || 'CDP'}，${r.pages} 个标签页`, 'ok');
+    if (r.hasUnipus) {
+      addLog('找到 utalk 页面', 'ok');
+    } else {
+      addLog('浏览器里还没有 utalk 页面，正在打开…', 'warn');
+    }
+
+    // 接管后立即检测登录态
+    setLine($('login-status'), '已接管浏览器，正在检测登录状态…', 'warn');
+    await checkLoginAfterAttach();
+  } catch (e) {
+    setLine($('login-status'), '请求失败：' + e.message, 'err');
+  } finally {
+    $('btn-attach').disabled = false;
+    $('btn-attach').textContent = '接管已开的浏览器';
+  }
+};
+
+async function checkLoginAfterAttach() {
+  try {
+    const r = await fetch('/api/check', { method: 'POST' }).then((x) => x.json());
+
+    if (!r.ok) {
+      setLine($('login-status'), r.error, 'err');
+      return;
+    }
+
+    if (r.loggedIn) {
+      addLog(`已登录：${r.name || '有会话'}`, 'ok');
+      unlock(r.name || '已登录');
+    } else {
+      setLine($('login-status'), r.hint, 'warn');
+      addLog(r.hint, 'warn');
+      setTop('待登录', '');
+      $('login-hint').hidden = false;
+      $('login-hint').innerHTML =
+        '浏览器已接管，但还没登录。<br>请在那个浏览器窗口里登录 utalk（验证码登录即可），<br>登完回来点「重新检测登录状态」。';
+    }
+  } catch (e) {
+    setLine($('login-status'), '检测失败：' + e.message, 'err');
+  }
+}
+
+/* ---------- 验证码登录 ---------- */
+$('btn-open').onclick = async () => {
+  $('btn-open').disabled = true;
+  $('btn-open').textContent = '正在打开…';
+  setLine($('login-status'), '正在打开浏览器…', 'warn');
+  setTop('启动中', 'busy');
+
+  try {
+    await fetch('/api/open-login', { method: 'POST' }).catch(() => {});
+    $('login-hint').hidden = false;
+    $('login-hint').innerHTML =
+      '浏览器窗口已经打开到登录页。在里面选 <b>「验证码登录」</b>，输手机号 → 收短信 → 登录。<br>登录成功后这里会自动亮起来，不用回来点任何按钮。';
+    setLine($('login-status'), '浏览器已打开，请在里面完成验证码登录…', 'warn');
+  } catch (e) {
+    setLine($('login-status'), '请求失败：' + e.message, 'err');
+  } finally {
+    $('btn-open').disabled = false;
+    $('btn-open').textContent = '用验证码登录';
+  }
+};
+
+$('btn-login').onclick = async () => {
+  const user = $('user').value.trim(), pass = $('pass').value;
+  if (!user || !pass) {
+    setLine($('login-status'), '账号或密码为空', 'err');
+    return;
+  }
+  $('btn-login').disabled = true;
+  $('btn-login').textContent = '登录中…';
+  setLine($('login-status'), '正在启动浏览器并填写账号…', 'warn');
+  setTop('启动中', 'busy');
+
+  try {
+    await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user, pass }),
+    }).catch(() => {});
+    setLine($('login-status'), '浏览器已打开，账号密码已填好，如需滑块请拖一下…', 'warn');
+  } catch (e) {
+    setLine($('login-status'), '请求失败：' + e.message, 'err');
+  } finally {
+    $('btn-login').disabled = false;
+    $('btn-login').textContent = '用账号密码登录';
+  }
+};
+
+$('btn-reset').onclick = async () => {
+  $('btn-reset').disabled = true;
+  setLine($('login-status'), '正在重置…', 'warn');
+  try {
+    await fetch('/api/reset', { method: 'POST' }).catch(() => {});
+    lock();
+    setLine($('login-status'), '已重置，可以重新登录', 'warn');
+  } finally {
+    $('btn-reset').disabled = false;
+  }
+};
+
+/* ---------- 开始 / 停止 ---------- */
+$('btn-run').onclick = async () => {
+  const courses = pickedCourses();
+  if (!courses.length) {
+    setLine($('run-status'), '至少选一门课', 'err');
+    return;
+  }
+  $('btn-run').disabled = true;
+  $('btn-stop').style.display = 'inline-block';
+  $('prog').hidden = false;
+  $('prog').querySelector('i').style.width = '0%';
+  document.querySelector('[data-page="run"]').click();
+
+  try {
+    const r = await fetch('/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        courses,
+        gap: Number($('gap').value) || 60000,
+        maxMin: Number($('maxmin').value) || 240,
+        rate: Number($('rate').value) || 0.95,
+      }),
+    }).then(x => x.json());
+
+    if (!r.ok) {
+      setLine($('run-status'), r.error || '启动失败', 'err');
+      $('btn-run').disabled = false;
+      $('btn-stop').style.display = 'none';
+    } else {
+      setLine($('run-status'), '已启动，正在扫描课程…');
+      setTop('运行中', 'busy');
+    }
+  } catch (e) {
+    setLine($('run-status'), '请求失败：' + e.message, 'err');
+    $('btn-run').disabled = false;
+  }
+};
+
+$('btn-stop').onclick = async () => {
+  $('btn-stop').disabled = true;
+  await fetch('/api/stop', { method: 'POST' }).catch(() => {});
+  setLine($('run-status'), '正在停止…', 'warn');
+  setTimeout(() => {
+    $('btn-stop').disabled = false;
+    $('btn-stop').style.display = 'none';
+    $('btn-run').disabled = false;
+    setTop('已停止', '');
+  }, 3000);
+};
+
+/* ---------- 设置页 ---------- */
+$('btn-reload').onclick = async () => {
+  $('btn-reload').disabled = true;
+  $('btn-reload').textContent = '检测中…';
+  try {
+    const r = await fetch('/api/check', { method: 'POST' }).then((x) => x.json());
+    if (!r.ok) {
+      addLog('检测失败：' + r.error, 'err');
+      setLine($('login-status'), r.error, 'err');
+      return;
+    }
+    addLog(`URL: ${r.url}`, 'sys');
+    addLog(`jwtToke 长度 ${r.jwtLen}，登录表单 ${r.hasLoginForm ? '有' : '无'}`, 'sys');
+    if (r.loggedIn) {
+      unlock(r.name || '已登录');
+      $('login-hint').hidden = true;
+    } else {
+      lock();
+      setLine($('login-status'), r.hint, 'warn');
+      addLog(r.hint, 'warn');
+    }
+  } finally {
+    $('btn-reload').disabled = false;
+    $('btn-reload').textContent = '重新检测登录状态';
+  }
+};
+
+$('btn-clear').onclick = () => {
+  logs.length = 0;
+  ['log', 'logFull'].forEach(id => { const b = $(id); if (b) { b.innerHTML = '<span class="t-sys">已清空</span>'; b.dataset.empty = '1'; } });
+};
+
+/* ---------- 启动 ---------- */
+connect();
+fetch('/api/state').then(r => r.json()).then(s => {
+  if (s && s.profile && s.profile.ok) unlock(s.profile.name);
+  if (s && s.running) { setTop('运行中', 'busy'); $('btn-run').disabled = true; $('btn-stop').style.display = 'inline-block'; }
+}).catch(() => {});
+</script>
+</body>
+</html>

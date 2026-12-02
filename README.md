@@ -1,113 +1,183 @@
-# Utalk 口语课程自动化
+# Utalk 口语刷课 · 图形界面版
 
-外研社 Utalk（`utalk.unipus.cn`）口语题批量提交工具。跑在**已登录**的浏览器里，不做登录自动化。
+外研社 Utalk（`utalk.unipus.cn`）口语题批量提交工具。**有界面，鼠标点几下就行，不用记命令。**
 
 > 仅用于自己已选修的课程。
 
-## 怎么用
+---
 
-**把下面这段复制给你的 AI agent：**
+## 三步开始
 
-```text
-用 https://github.com/xc-520-x/utalk-github 这个仓库，帮我把 Utalk 口语课刷完。
-按 AGENTS.md 执行：先跑 check.mjs 自检 → UTALK_DRY=1 干跑报页数给我确认 →
-正式跑（GAP=60000, MAXMIN=240）→ 服务端回读验收 → 按汇报格式回我。
-遇到 600002 且题数正常、503、或日志多套计数器，立刻停手告诉我。
-```
+### 第 1 步：装依赖并启动
 
-更多变体和追问处理见 [PROMPT.md](PROMPT.md)。
+双击 **`启动.bat`**，它会自动检查环境、装依赖、开面板。
 
-**手动执行：**
+或者手动：
 
 ```bash
-git clone https://github.com/xc-520-x/utalk-github
-cd utalk-github
-
-# 1. 自检
-UTALK_SPACE=<空间名> ego-browser nodejs -e "await import('file://'$PWD'/scripts/check.mjs')"
-
-# 2. 干跑
-UTALK_DRY=1 UTALK_SPACE=<空间名> ego-browser nodejs -e "await import('file://'$PWD'/scripts/utalk.mjs')"
-
-# 3. 正式跑
-UTALK_SPACE=<空间名> UTALK_UID=<user_id> UTALK_COURSES=286,309 \
-ego-browser nodejs -e "await import('file://'$PWD'/scripts/utalk.mjs')"
+npm install --registry=https://registry.npmmirror.com
+npm start
 ```
 
-## 前置条件
+看到这个就成了：
 
-| 条件 | 说明 |
+```
+  Utalk 口语刷课 · 图形界面版
+  ─────────────────────────────
+  打开浏览器访问： http://127.0.0.1:7788
+```
+
+### 第 2 步：打开一个可被接管的浏览器
+
+双击 **`启动Edge.bat`**。
+
+它会用 9223 端口开一个 Edge，直接停在 utalk 登录页。
+
+> 为什么要单独开？因为脚本要接管一个**已经存在的浏览器窗口**，这样才能复用它里面的登录态，不用每次重新登录。
+
+### 第 3 步：登录 + 接管 + 刷
+
+```
+① 在弹出的 Edge 窗口里，用「验证码登录」登进 utalk
+      ↓
+② 回面板 http://127.0.0.1:7788，点「接管已开的浏览器」
+      ↓  显示「已登录：XXX」
+③ 切到「开始刷课」，勾课程，点「开始刷课」
+```
+
+---
+
+## 界面说明
+
+左侧四个页签：
+
+| 页签 | 作用 |
 |---|---|
-| [ego-browser](https://ego.app) | 可被脚本驱动的 Chromium，`ego-browser --version` 能通 |
-| 已登录 utalk | 在 ego 里手动登录，并进过一次播放器页（生成 `jwtToke`） |
-| 知道任务空间名 | ego 窗口标题，或 `UTALK_SPACE` 默认 `utalk` |
+| **仪表盘** | 登录状态、两门课进度、本轮已提交页数 |
+| **开始刷课** | 选课程、开始/停止、看实时输出 |
+| **运行日志** | 全屏日志，可复制 |
+| **设置** | 间隔、上限、目标分数、重新检测登录 |
 
-## 参数
+### 为什么要点「接管」而不是直接登录
 
-| 变量 | 必填 | 默认 | 说明 |
-|---|---|---|---|
-| `UTALK_SPACE` | ✅ | `utalk` | ego 任务空间名 |
-| `UTALK_COURSES` | ✅ | `286` | `286` / `309` / `286,309` |
-| `UTALK_UID` | 建议 | 空 | user_id，用于筛选音频引用；**留空会混入他人 recordUrl** |
-| `UTALK_GAP` | | `60000` | 每页毫秒间隔，**不得低于 60000** |
-| `UTALK_MAXMIN` | | `240` | 单次运行分钟上限 |
-| `UTALK_RATE` | | `0.95` | 目标分数（0–1） |
-| `UTALK_DRY` | | — | `1` = 只扫描不提交 |
-| `UTALK_LOG` | | `utalk.log` | 日志路径 |
-| `UTALK_CID` | | `1064841` | classId |
+因为反复弹新浏览器很烦。
 
-`UTALK_UID` 取值（浏览器控制台）：
+- **点「接管已开的浏览器」** → 复用你已经开着的窗口，不弹新的，登录态一直在
+- 「用验证码登录」「用账号密码登录」→ 备用方案，会自己开新窗口
 
-```js
-Object.keys(localStorage).map(k => (k.match(/-(\d+)-userstate/) || [])[1]).filter(Boolean)
-```
+**推荐永远用「接管」。**
 
-## 内置课程
+### 参数怎么填
 
-| key | 课程名 | courseId |
+| 参数 | 默认 | 说明 |
 |---|---|---|
-| `286` | 校园情景口语 | `course-v1:unipus+kdxyspeaking+2017_05` |
-| `309` | 四级口语开口说 | `course-v1:Unipus+sxcet4speaking+2017_09` |
+| 每页间隔 | `60000` | 毫秒。60 秒是安全值，**别调低**，调低会触发平台限流 |
+| 单次上限 | `240` | 分钟。跑满自动停，下次点开始会跳过已完成的 |
+| 目标分数 | `0.95` | 95 分。建议 0.90–0.98，别给 1.0 |
 
-其他课程：在 `scripts/utalk.mjs` 顶部的 `COURSES` 里加一条，填 `id` / `entry` / `nodes`。`entry` 用任意已知 leaf 的完整路径。
+---
 
-## 成绩怎么算
+## 常见问题
 
-「我的成绩」页显示的是**整门大课**的总评，不是单科。
+**Q：接管时报「端口 9223 上没有可连接的浏览器」**
+
+先双击 `启动Edge.bat`。它没开，就没人可接管。
+
+**Q：接管时报「无头浏览器（HeadlessChrome）」**
+
+说明 9223 被别的程序占了（比如某个测试工具）。换端口：
+
+```cmd
+启动Edge.bat 9224
+set CDP_PORT=9224
+npm start
+```
+
+**Q：接管成功了但显示「没检测到登录态」**
+
+在 Edge 窗口里登录 utalk，然后回面板点「重新检测登录状态」。
+
+**Q：刷到一半出现「操作过于频繁」**
+
+平台限流。等 30 分钟再点「开始刷课」，已完成的页会自动跳过。
+
+**Q：能关掉面板网页吗**
+
+网页可以关，任务不会停。但**启动服务的黑窗口不能关**。
+
+**Q：Edge 窗口能关吗**
+
+跑的时候不能关，那是脚本在操作的窗口。跑完可以关。
+
+**Q：刷完为什么不是 100 分**
+
+课程总评 = 平时成绩 20 + 能力成绩 80。
 
 ```
-总分 100
-├─ 平时成绩 20
-│   ├─ 教程学习时长 5   ← 要累计 20 小时，无法伪造
-│   ├─ 教程成绩     5   ← 本工具刷的
-│   ├─ 测试综合成绩 5   ← 看课程有没有配
-│   └─ 作业综合成绩 5   ← 看课程有没有配
-└─ 能力成绩 80
-    ├─ 口语成绩 40     ← 本工具刷的
-    └─ 听力成绩 40     ← 看课程有没有配
+平时成绩 20
+├── 教程学习时长 5   ← 要累计 20 小时，只能真实挂机
+├── 教程成绩     5   ← 本工具刷的
+├── 测试综合成绩 5   ← 看课程有没有配
+└── 作业综合成绩 5   ← 看课程有没有配
+
+能力成绩 80
+├── 口语成绩 40      ← 本工具刷的
+└── 听力成绩 40      ← 看课程有没有配
 ```
 
-**本工具只能影响「教程成绩」和「口语成绩」。** 学时长、测试、作业、听力取决于课程配置，未配置则恒为 0。
+**本工具只能影响「教程成绩」和「口语成绩」。** 学习时长、测试、作业、听力取决于课程配置，未配置就是 0 分。
 
-所以刷完后总分会有上限，具体看课程。
+所以刷完总分有个上限，具体看你的课程。
 
-## 文件
+**Q：账号密码安全吗**
 
-| 文件 | 作用 |
-|---|---|
-| `PROMPT.md` | 给 agent 的一步式执行提示词（可直接复制） |
-| `AGENTS.md` | agent 仓库级指令：执行顺序、硬约束、排障、汇报格式 |
-| `docs/internals.md` | 接口细节、鉴权头、成绩算法（改代码前读） |
-| `scripts/check.mjs` | 四步环境自检 |
-| `scripts/utalk.mjs` | 主执行器 |
+全部在你自己电脑上跑（`127.0.0.1`），不经任何第三方服务器。登录态存在浏览器 profile 目录里，不会上传。
 
-## 已知限制
+---
 
-- ego 任务空间**共享 cookie**，新开空间不切换账号
-- `Network.clearBrowserCookies` 是**浏览器级**操作，会清所有空间的登录态
-- ucontent 会话约 1–2 小时过期
-- `job_kill` 杀不掉 `ego-browser nodejs` 子进程，会变孤儿继续跑
+## 文件说明
 
-## License
+```
+utalk-github/
+├── 启动.bat            双击启动面板
+├── 启动Edge.bat        开一个可被接管的 Edge
+├── server.mjs          后端（登录 + 刷课 + 接口）
+├── public/index.html   面板界面
+├── cli/                命令行版（无界面环境用）
+│   ├── utalk.mjs
+│   └── check.mjs
+├── DEPLOY.md           给 AI agent 的部署提示词
+└── package.json
+```
 
-MIT
+### 命令行版（可选）
+
+不想用界面，或者要跑在服务器上：
+
+```bash
+# 自检
+UTALK_SPACE=utalk ego-browser nodejs -e "await import('file:///路径/cli/check.mjs')"
+
+# 干跑看有多少页
+UTALK_DRY=1 UTALK_SPACE=utalk ego-browser nodejs -e "await import('file:///路径/cli/utalk.mjs')"
+
+# 正式跑
+UTALK_SPACE=utalk UTALK_UID=<你的user_id> UTALK_COURSES=286,309 \
+ego-browser nodejs -e "await import('file:///路径/cli/utalk.mjs')"
+```
+
+命令行版依赖 [ego-browser](https://ego.app)，界面版不依赖。
+
+---
+
+## 技术说明
+
+- 后端用 `playwright-core` 驱动本机 Edge，不需要下载额外浏览器
+- 通过 CDP（Chrome DevTools Protocol）接管已开的窗口，端口默认 9223
+- 刷课逻辑：从页面 redux store 读课程树拿真实路径 → 读 `courseSummary` 拿真实题数 → 直接 POST 提交接口
+- 平台服务端不复算分数，客户端给多少存多少
+- 安全速率实测 60 秒/页，21 页连发零失败
+
+---
+
+MIT License
