@@ -2,7 +2,7 @@
 
 外研社 Utalk（`utalk.unipus.cn`）口语题批量提交工具。装好后有界面，鼠标点几下就行。
 
-> **⚠️ 本项目禁止商业使用。** 仅限个人学习研究，不得用于出售、代刷、收费服务或任何商业产品。
+> **⚠️ 本项目采用 PolyForm Noncommercial 1.0.0 协议，禁止商业使用。** 仅限个人学习研究，不得用于出售、代刷、收费服务或任何商业产品。
 > 完整条款见 [DISCLAIMER.md](DISCLAIMER.md)。
 >
 > 仅用于自己已选修的课程。使用后果自负。
@@ -249,4 +249,4 @@ utalk-github/
 
 ---
 
-MIT License
+PolyForm Noncommercial License 1.0.0

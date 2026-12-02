@@ -10,7 +10,7 @@
     "edge": "node -e \"console.log('请双击 启动Edge.bat')\""
   },
   "keywords": ["utalk", "unipus", "automation", "playwright"],
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "express": "^4.21.0",
     "playwright-core": "^1.48.0",
