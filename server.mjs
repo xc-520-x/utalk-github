@@ -779,35 +779,51 @@ async function checkCurrent() {
   if (!pageAlive()) {
     return { ok: false, error: "没有可用的页面，先点「接管已开的浏览器」" };
   }
-  try {
-    const info = await page.evaluate(() => {
-      const t = (document.body.innerText || "").replace(/\s+/g, " ");
+
+  // 页面可能正在跳转（utalk 首页 → SSO），等它稳定再读
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await page.waitForLoadState("domcontentloaded", { timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(attempt === 1 ? 1500 : 2500);
+
+      const info = await page.evaluate(() => {
+        const t = (document.body.innerText || "").replace(/\s+/g, " ");
+        return {
+          url: location.href,
+          title: document.title || "",
+          name: (t.match(/欢迎，(\S+)/) || [])[1] || "",
+          jwtLen: (localStorage.jwtToke || "").length,
+          hasLoginForm: !!document.querySelector('input[name="username"]'),
+          needLogin: /密码登录|验证码登录|账号登录/.test(t) && !/欢迎，/.test(t),
+          bodyLen: t.length,
+        };
+      });
+
+      const loggedIn = !!info.name || (!info.needLogin && info.jwtLen > 0 && !info.hasLoginForm);
+
       return {
-        url: location.href,
-        title: document.title || "",
-        name: (t.match(/欢迎，(\S+)/) || [])[1] || "",
-        jwtLen: (localStorage.jwtToke || "").length,
-        hasLoginForm: !!document.querySelector('input[name="username"]'),
-        needLogin: /密码登录|验证码登录|账号登录/.test(t) && !/欢迎，/.test(t),
-        bodyLen: t.length,
+        ok: true,
+        ...info,
+        attempt,
+        loggedIn,
+        hint: loggedIn
+          ? `已登录：${info.name || "（读不到用户名，但有会话）"}`
+          : info.hasLoginForm
+            ? "当前是登录页，请在浏览器里完成登录"
+            : "没检测到登录态，去浏览器里登录一次 utalk",
       };
-    });
-
-    const loggedIn = !!info.name || (!info.needLogin && info.jwtLen > 0 && !info.hasLoginForm);
-
-    return {
-      ok: true,
-      ...info,
-      loggedIn,
-      hint: loggedIn
-        ? `已登录：${info.name || "（读不到用户名，但有会话）"}`
-        : info.hasLoginForm
-          ? "当前是登录页，请在浏览器里完成登录"
-          : "没检测到登录态，去浏览器里登录一次 utalk",
-    };
-  } catch (e) {
-    return { ok: false, error: "读取页面失败：" + String(e.message || e).slice(0, 80) };
+    } catch (e) {
+      const msg = String(e && e.message);
+      // 页面正在跳转 → 等一下重试
+      if (/Execution context was destroyed|navigat|Target closed|detached/i.test(msg) && attempt < 3) {
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
+      }
+      return { ok: false, error: "读取页面失败（重试 " + attempt + " 次）：" + msg.slice(0, 80) };
+    }
   }
+
+  return { ok: false, error: "页面一直在跳转，读不到状态。等浏览器加载完再点「重新检测登录状态」" };
 }
 
 /** 纯检测接口：不导航、不开窗口 */
