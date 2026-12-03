@@ -1,5 +1,11 @@
 # Utalk 口语刷课 · 图形界面版
 
+[![Stars](https://img.shields.io/github/stars/xc-520-x/utalk-github?style=social)](https://github.com/xc-520-x/utalk-github)
+[![Forks](https://img.shields.io/github/forks/xc-520-x/utalk-github?style=social)](https://github.com/xc-520-x/utalk-github/fork)
+[![License](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-blue)](LICENSE)
+
+**觉得有用就点个 ⭐ Star，让更多人看到。**
+
 外研社 Utalk（`utalk.unipus.cn`）口语题批量提交工具。装好后有界面，鼠标点几下就行。
 
 > **⚠️ 本项目采用 PolyForm Noncommercial 1.0.0 协议，禁止商业使用。** 仅限个人学习研究，不得用于出售、代刷、收费服务或任何商业产品。
