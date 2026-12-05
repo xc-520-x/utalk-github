@@ -79,7 +79,20 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 再查一次 /api/mic 确认变成 "granted"。
 还是不行就把这两次的完整返回贴给我。
 
-【第 7 步：告诉我结果】
+【第 7 步：刷课前自检】
+登录完成后再做这两项，确认能正常跑再开全量。
+
+A. 音频引用池（口语题靠它拿你自己以前的录音地址）：
+Invoke-RestMethod http://127.0.0.1:7788/api/pool
+看 count。大于 0 就是有货。等于 0 要告诉用户：
+"口语题会以空音频提交，平台不复核就能过，复核就不认；建议先在浏览器里手动做一题留个录音。"
+不要因为 count=0 就停下，照常可以跑。
+
+B. 打点接口参数（影响学习目标 / 视频 / 词汇这类不计分页）：
+Invoke-RestMethod http://127.0.0.1:7788/api/mark-test -Method POST -ContentType 'application/json' -Body '{"course":"<课程 course-v1>","leaf":"<某个 leaf>","cid":"<cid>"}'
+ok=true 表示参数对。ok=false 时把 raw 字段原样贴给用户，不要自己改成别的参数重试。
+
+【第 8 步：告诉我结果】
 汇报这几项：
 - Node 版本
 - 使用的 Edge 路径
@@ -87,14 +100,20 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 - 7788 面板是否通
 - 第 6 步 attach 的完整返回（含 mic 字段）
 - /api/mic 的 state 值
+- 第 7 步 /api/pool 的 count
+- 第 7 步 /api/mark-test 的 ok 和 raw
 
 然后提醒我：去 Edge 窗口里用「验证码登录」登进 utalk。
 
 【注意】
 - 第 4 步和第 5 步必须用 Start-Process 后台启动，直接跑会阻塞
+- 第 4 步的 --use-fake-ui-for-media-stream 不能删，删了口语题全部失败
 - 不要修改 server.mjs 的任何代码
 - 不要代替我输入账号密码
 - 每一步验证不通过就停下，不要说"应该可以了"
+- 日志里出现 600002 不要直接判成限流。先看有没有「600002 但题数已读出」，
+  有这句说明是接口字段或账号权限问题，把原始返回贴给用户
+- 日志里出现「失败：没有权限」先查麦克风（面板「授权麦克风」），不是登录问题
 ```
 
 ---

@@ -86,7 +86,20 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 再查一次 /api/mic，确认变成 "granted"。
 还是不行就把这两次的完整返回贴给我。
 
-【第 7 步：告诉我结果】
+【第 7 步：刷课前自检】
+登录完成后再做这两项，确认能正常跑再开全量。
+
+A. 音频引用池（口语题靠它拿你自己以前的录音地址）：
+Invoke-RestMethod http://127.0.0.1:7788/api/pool
+看 count。大于 0 就是有货。等于 0 要告诉用户：
+"口语题会以空音频提交，平台不复核就能过，复核就不认；建议先在浏览器里手动做一题留个录音。"
+不要因为 count=0 就停下，照常可以跑。
+
+B. 打点接口参数（影响学习目标/视频/词汇这类不计分页）：
+Invoke-RestMethod http://127.0.0.1:7788/api/mark-test -Method POST -ContentType 'application/json' -Body '{"course":"<课程 course-v1>","leaf":"<某个 leaf>","cid":"<cid>"}'
+ok=true 表示参数对。ok=false 时把 raw 字段原样贴给用户，不要自己改成别的参数重试。
+
+【第 8 步：告诉我结果】
 汇报这几项：
 - Node 版本
 - 使用的 Edge 路径
@@ -94,6 +107,8 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 - 7788 面板是否通
 - 第 6 步 attach 的完整返回（含 mic 字段）
 - /api/mic 的 state 值
+- 第 7 步 /api/pool 的 count
+- 第 7 步 /api/mark-test 的 ok 和 raw
 
 然后提醒我：去 Edge 窗口里用「验证码登录」登进 utalk。
 
@@ -103,8 +118,11 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 - 不要修改 server.mjs 的任何代码
 - 不要代替我输入账号密码
 - 每一步验证不通过就停下，不要说"应该可以了"
+- 日志里出现 600002 不要直接判成限流。先看日志有没有「600002 但题数已读出」，
+  有这句说明不是限流，是接口字段或账号权限问题，把那条原始返回贴给用户
+- 日志里出现「失败：没有权限」先查麦克风（面板「授权麦克风」），不要当登录问题处理
 
-【附加：想刷的课不在内置那两门里】
+【附加一：想刷的课不在内置那两门里】
 内置只有 286 和 309。别的课这样加：
 1. 让我在 Edge 里打开那门课的任意一个课时
 2. 复制地址栏整条链接（要带 cid 和 course-v1）
@@ -116,6 +134,17 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 5. 开始刷课时把那个 key 放进 courses 数组：
    Invoke-RestMethod http://127.0.0.1:7788/api/run -Method POST -ContentType 'application/json' -Body '{"courses":["<key>"]}'
 课程树是运行时从页面读的，不写死节点数，所以任何能打开的课时都能跑。
+
+【附加二：跑完之后怎么判断跑没跑成】
+1. 计分页看日志里的「[n/total] xxx 成功」
+2. 不计分页看最后的「不计分页：成功 N / 失败 M」
+3. 整体看「已提交 X 页」那个计数和课程进度百分比
+4. 有失败就先看是哪一类：
+   - 没有权限 → 麦克风，去面板点「授权麦克风」
+   - 频繁 / 操作过于 → 真限流，等 30 分钟重跑，已完成的会自动跳过
+   - invalid / 参数 → 结构问题，重跑会重读题数
+   - 600002 → 把原始返回贴出来，别等
+5. 不要因为个别页失败就说"都跑完了"，按上面的分类说清楚
 ```
 
 ---
@@ -273,6 +302,10 @@ https://ucontent.unipus.cn/_utalk_default/pc.html?cid=1064841#/course-v1:unipus+
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | GET | `/api/state` | 运行状态、登录信息、课程进度、已登记课程 `registry` |
+| POST | `/api/login` | 用账号密码登录（填了手机号+密码才用） |
+| POST | `/api/open-login` | 打开登录页，异步等用户登 |
+| POST | `/api/pause` | 暂停登录等待并关浏览器 |
+| POST | `/api/resume` | 继续，重新打开登录页 |
 | GET | `/api/courses` | 列出所有课程（内置 + 自定义） |
 | POST | `/api/course/add` | `{"url":"课时链接"}` → 解析并登记课程 |
 | POST | `/api/course/remove` | `{"key":"c1088999_xxx"}` → 删自定义课 |
@@ -284,7 +317,6 @@ https://ucontent.unipus.cn/_utalk_default/pc.html?cid=1064841#/course-v1:unipus+
 | POST | `/api/mic/grant` | 给 unipus 四个域名授权麦克风 |
 | GET | `/api/pool` | 音频引用池自检：几条、空没空 |
 | POST | `/api/mark-test` | 试跑打点，返回原始响应（`course` / `leaf` / `cid`） |
-| POST | `/api/open-login` | 打开登录页，异步等用户登 |
 | POST | `/api/run` | 开始刷课，body `{"courses":["286","c1088999_xxx"]}` |
 | POST | `/api/stop` | 停止 |
 | POST | `/api/detach` | 断开接管，不关你的浏览器 |
@@ -491,6 +523,40 @@ utalk-github/
 ├── DEPLOY.md           部署说明（README 里的指令也可单独看这份）
 └── package.json
 ```
+
+---
+
+## 改代码之后（维护者看）
+
+**每次加/删接口，必须同步三处：**
+
+```
+1. README 的「接口一览」表
+2. README 顶部的 agent 指令块（第 6/7/8 步）
+3. DEPLOY.md 的对应步骤
+```
+
+忘改会怎样：agent 拿着旧指令跑，调不到的接口报错，用户看到一堆失败。
+
+**跑一次自检，它会挑出来：**
+
+```powershell
+npm run check:docs
+# 或
+node scripts/check-doc-sync.mjs
+```
+
+自检查五项：
+
+| 检查 | 内容 |
+|---|---|
+| 1 | `server.mjs` 里每个 `/api/*` 路由，README 都要提到 |
+| 2 | README 写的接口必须在 `server.mjs` 真实存在（防止写了不存在的） |
+| 3 | 麦克风参数 `--use-fake-ui-for-media-stream` 在两个 bat 和两份文档都一致 |
+| 4 | agent 提示词里接管 / 麦克风 / 池子 / 打点四个自检步骤两份文档都有 |
+| 5 | `600002` 和「没有权限」两个易误判点都写进文档 |
+
+退出码 0 = 一致，1 = 有不一致并列出。**提交前必须跑一次。**
 
 ---
 
