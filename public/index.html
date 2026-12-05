@@ -291,29 +291,19 @@
       <div class="page-title">开始刷课</div>
       <div class="page-desc">勾选要刷的课程，点开始。中途随时可以停。</div>
 
-      <div class="courses" id="courses">
-        <div class="cc on" data-key="286">
-          <div class="cc-top">
-            <div class="cc-chk"></div>
-            <div>
-              <div class="cc-name">286 校园情景口语</div>
-              <div class="cc-id">kdxyspeaking · 282 节点</div>
-            </div>
-          </div>
-          <div class="cc-bar"><i id="bar286"></i></div>
-          <div class="cc-meta"><span>进度 <b id="m286">—</b></span><span>待做 <b id="n286">—</b></span></div>
-        </div>
+      <div class="courses" id="courses"></div>
 
-        <div class="cc" data-key="309">
-          <div class="cc-top">
-            <div class="cc-chk"></div>
-            <div>
-              <div class="cc-name">309 四级口语开口说</div>
-              <div class="cc-id">sxcet4speaking · 55 节点</div>
-            </div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-hd"><h3>加一门课</h3><span class="hint">粘贴课时链接即可</span></div>
+        <div class="form">
+          <div class="field" style="grid-column:1/-1">
+            <label>课时链接</label>
+            <input type="text" id="courseUrl" placeholder="在 Edge 里打开任意一课时，复制地址栏整条链接粘这里">
           </div>
-          <div class="cc-bar"><i id="bar309"></i></div>
-          <div class="cc-meta"><span>进度 <b id="m309">—</b></span><span>待做 <b id="n309">—</b></span></div>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn ghost" id="btn-addcourse">解析并添加</button>
+          <span style="font-size:11px;color:#4d5a6e">链接里要带 cid 和 course-v1，课程树会自动读，不写死</span>
         </div>
       </div>
 
@@ -437,12 +427,110 @@ function setTop(text, state) {
   $('topDot').className = 'dot' + (state ? ' ' + state : '');
 }
 
-/* ---------- 课程卡勾选 ---------- */
-document.querySelectorAll('.cc').forEach(el => {
-  el.onclick = () => el.classList.toggle('on');
-});
+/* ---------- 课程卡：按后端登记表动态渲染 ---------- */
+let courseList = [];
+
+function renderCourses() {
+  const box = $('courses');
+  if (!box) return;
+
+  const on = new Set([...box.querySelectorAll('.cc.on')].map((el) => el.dataset.key));
+  const first = !on.size;
+  box.innerHTML = '';
+
+  if (!courseList.length) {
+    box.innerHTML = '<div style="font-size:12px;color:#4d5a6e">还没有课程，先在上面粘一条课时链接</div>';
+    return;
+  }
+
+  courseList.forEach((c) => {
+    const el = document.createElement('div');
+    const checked = on.has(c.key) || (first && c.builtin);
+    el.className = 'cc' + (checked ? ' on' : '');
+    el.dataset.key = c.key;
+    el.style.position = 'relative';
+
+    const idLine = [c.id || '', c.custom ? '自定义' : '', c.nodes ? c.nodes + ' 节点' : ''].filter(Boolean).join(' · ');
+
+    el.innerHTML =
+      '<div class="cc-top"><div class="cc-chk"></div><div>' +
+      '<div class="cc-name"></div>' +
+      '<div class="cc-id"></div>' +
+      '</div></div>' +
+      '<div class="cc-bar"><i id="bar' + c.key + '"></i></div>' +
+      '<div class="cc-meta"><span>进度 <b id="m' + c.key + '">—</b></span><span>待做 <b id="n' + c.key + '">—</b></span></div>';
+
+    el.querySelector('.cc-name').textContent = c.name || c.key;
+    el.querySelector('.cc-id').textContent = idLine;
+
+    el.onclick = () => el.classList.toggle('on');
+
+    if (c.custom) {
+      const del = document.createElement('span');
+      del.textContent = '×';
+      del.title = '移除这门课';
+      del.style.cssText = 'position:absolute;top:6px;right:10px;cursor:pointer;color:#6b7787;font-size:15px;line-height:1';
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        await fetch('/api/course/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: c.key }),
+        });
+        await loadCourses();
+      };
+      el.appendChild(del);
+    }
+
+    box.appendChild(el);
+  });
+}
+
+async function loadCourses() {
+  try {
+    const r = await fetch('/api/state').then((x) => x.json());
+    if (Array.isArray(r.registry)) {
+      courseList = r.registry;
+      renderCourses();
+    }
+  } catch (e) {}
+}
+
 function pickedCourses() {
-  return [...document.querySelectorAll('.cc.on')].map(el => el.dataset.key);
+  return [...document.querySelectorAll('.cc.on')].map((el) => el.dataset.key);
+}
+
+if ($('btn-addcourse')) {
+  $('btn-addcourse').onclick = async () => {
+    const inp = $('courseUrl');
+    const url = (inp && inp.value || '').trim();
+    if (!url) {
+      addLog('先粘一条课时链接', 'warn');
+      return;
+    }
+    const btn = $('btn-addcourse');
+    btn.disabled = true;
+    btn.textContent = '解析中…';
+    try {
+      const r = await fetch('/api/course/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      }).then((x) => x.json());
+
+      if (!r.ok) {
+        addLog('添加失败：' + r.error, 'err');
+      } else {
+        addLog(`已添加 ${r.key}（${r.course.name}），cid=${r.course.cid}，${r.course.player}`, 'ok');
+        if (inp) inp.value = '';
+        await loadCourses();
+      }
+    } catch (e) {
+      addLog('添加失败：' + e.message, 'err');
+    }
+    btn.disabled = false;
+    btn.textContent = '解析并添加';
+  };
 }
 
 /* ---------- WebSocket ---------- */
@@ -966,6 +1054,7 @@ $('btn-clear').onclick = () => {
 
 /* ---------- 启动 ---------- */
 connect();
+loadCourses();
 fetch('/api/state').then(r => r.json()).then(s => {
   if (s && s.profile && s.profile.ok) unlock(s.profile.name);
   if (s && s.running) { setTop('运行中', 'busy'); $('btn-run').disabled = true; $('btn-stop').style.display = 'inline-block'; }

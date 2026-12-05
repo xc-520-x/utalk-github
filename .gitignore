@@ -42,3 +42,6 @@ gh-*.mjs
 test-*.mjs
 ui-*.mjs
 now-*.mjs
+
+# 用户自己加的课程（运行时生成）
+courses.json

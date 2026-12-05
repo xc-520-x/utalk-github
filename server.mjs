@@ -22,10 +22,68 @@ const LOG_DIR = path.join(__dirname, "logs");
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
 const COURSES = {
-  "286": { id: "course-v1:unipus+kdxyspeaking+2017_05", entry: "u0/u0g1/u0g514/u0g515", nodes: 282, name: "校园情景口语" },
-  "309": { id: "course-v1:Unipus+sxcet4speaking+2017_09", entry: "u1/u1g1/u1g8", nodes: 55, name: "四级口语开口说" },
+  "286": { id: "course-v1:unipus+kdxyspeaking+2017_05", entry: "u0/u0g1/u0g514/u0g515", nodes: 282, name: "校园情景口语", cid: CID, curriculaId: "361019" },
+  "309": { id: "course-v1:Unipus+sxcet4speaking+2017_09", entry: "u1/u1g1/u1g8", nodes: 55, name: "四级口语开口说", cid: CID, curriculaId: "361019" },
 };
 const TEXT_BASE = ["purecontent", "vocabulary"];
+
+/* ============================================================
+ * 课程解析 —— 不再限定 286/309
+ * 任何 Utalk 课时链接里都带着 cid + course-v1 + 入口节点，
+ * 解析出来就能刷，课程树本身是从页面 redux 里现取的
+ * ========================================================== */
+const PLAYERS = ["_utalk_default", "_utalk2_default", "_pc_default"];
+
+function parseCourseUrl(raw) {
+  let u = String(raw || "").trim();
+  if (!u) return null;
+  try { u = decodeURIComponent(u); } catch (e) {}
+
+  const cid = (u.match(/[?&]cid=(\d+)/) || [])[1] || "";
+  const m = u.match(/(course-v1:[^\/\s]+)\/courseware\/(.+?)\/p_[0-9]+/);
+  const courseId = m ? m[1] : "";
+  const entry = m ? m[2].replace(/\/+$/, "") : "";
+  if (!cid || !courseId) return null;
+
+  let player = "_utalk_default";
+  for (const p of PLAYERS) {
+    if (u.includes(p)) { player = p; break; }
+  }
+
+  const parts = courseId.split("+");
+  const slug = (parts[1] || parts[0].split(":").pop() || "course").replace(/[^A-Za-z0-9_\-]/g, "");
+  return { cid, courseId, entry, player, slug };
+}
+
+function courseKey(cid, slug) {
+  const base = (slug || "course").replace(/[^A-Za-z0-9_\-]/g, "").slice(0, 18) || "course";
+  return "c" + cid + "_" + base;
+}
+
+/* 自定义课程落盘，重启不用重加 */
+const COURSES_FILE = path.join(__dirname, "courses.json");
+
+function saveCourses() {
+  try {
+    const custom = {};
+    for (const [k, v] of Object.entries(COURSES)) if (v.custom) custom[k] = v;
+    fs.writeFileSync(COURSES_FILE, JSON.stringify(custom, null, 2), "utf8");
+  } catch (e) {
+    say("自定义课程保存失败：" + String(e && e.message).slice(0, 80), "warn");
+  }
+}
+
+function loadCourses() {
+  try {
+    if (!fs.existsSync(COURSES_FILE)) return;
+    const saved = JSON.parse(fs.readFileSync(COURSES_FILE, "utf8"));
+    for (const [k, v] of Object.entries(saved || {})) {
+      if (v && v.id && v.entry) COURSES[k] = { ...v, custom: true };
+    }
+  } catch (e) {
+    say("自定义课程读取失败，忽略：" + String(e && e.message).slice(0, 80), "warn");
+  }
+}
 
 /* ============================================================
  * 日志与广播
@@ -494,9 +552,11 @@ async function doLogin(user, pass) {
  * 课程核心
  * ========================================================== */
 async function loadTree(co) {
+  const cid = co.cid || CID;
+  const player = co.player || "_utalk_default";
   for (let a = 0; a < 3; a++) {
     await page
-      .goto(`https://ucontent.unipus.cn/_utalk_default/pc.html?cid=${CID}#/${co.id}/courseware/${co.entry}/p_1`, { waitUntil: "commit" })
+      .goto(`https://ucontent.unipus.cn/${player}/pc.html?cid=${cid}#/${co.id}/courseware/${co.entry}/p_1`, { waitUntil: "commit" })
       .catch(() => {});
     await sleep(15000);
     if (pageAlive()) { try { await page.reload({ waitUntil: "commit" }); } catch (e) { await revivePage(); } }
@@ -521,7 +581,9 @@ async function loadTree(co) {
       await sleep(3000);
     }
 
-    const okSize = Math.abs(tree.length - co.nodes) < co.nodes * 0.3;
+    // 自定义课程第一次没有节点数基准：取到像样的树就用，并把数量记下来
+    const okSize = co.nodes ? Math.abs(tree.length - co.nodes) < co.nodes * 0.3 : tree.length > 5;
+    if (!co.nodes && okSize) co.nodes = tree.length;
     say(`  节点数 ${tree.length}${okSize ? "" : "（异常，重试）"}`);
     if (okSize) return tree;
   }
@@ -657,7 +719,7 @@ async function runCourse(key, gap, maxMin, rate) {
     if (!p) continue;
 
     await page
-      .goto(`https://ucontent.unipus.cn/_utalk_default/pc.html?cid=${CID}#/${co.id}/courseware/${p}/p_1`, { waitUntil: "commit" })
+      .goto(`https://ucontent.unipus.cn/${co.player || "_utalk_default"}/pc.html?cid=${co.cid || CID}#/${co.id}/courseware/${p}/p_1`, { waitUntil: "commit" })
       .catch(() => {});
     await sleep(10000);
 
@@ -712,12 +774,14 @@ async function runner(courses, gap, maxMin, rate) {
     await sleep(9000);
     const final = await evalPage(async () => {
       const out = {};
-      for (const id of ["286", "309"]) {
+      for (const id of Object.keys(COURSES)) {
+        const co = COURSES[id];
+        if (!co || !co.curriculaId) continue;
         try {
           const x = await fetch("/api/stu/tutorial/content", {
             method: "POST", credentials: "same-origin",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ tutorialId: id, curriculaId: "361019", classId: "1064841" }),
+            body: JSON.stringify({ tutorialId: id, curriculaId: co.curriculaId, classId: co.cid || CID }),
           });
           const j = await x.json();
           const c = j.rs && j.rs.tutorialContent;
@@ -755,7 +819,16 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/api/state", (req, res) => {
-  res.json({ running, profile, courses: courseState });
+  const list = Object.entries(COURSES).map(([key, co]) => ({
+    key,
+    name: courseLabel(co),
+    id: co.id,
+    cid: co.cid || CID,
+    nodes: co.nodes || 0,
+    custom: !!co.custom,
+    builtin: !co.custom,
+  }));
+  res.json({ running, profile, courses: courseState, registry: list });
 });
 
 /**
@@ -934,6 +1007,85 @@ app.post("/api/reset", async (req, res) => {
   attached = false;
   say("已重置，可以重新登录", "warn");
   broadcast({ type: "reset" });
+  res.json({ ok: true });
+});
+
+/** 实际课程名的可读写法：从 course-v1:Org+slug+year 里取 slug */
+function courseLabel(co) {
+  if (co.name) return co.name;
+  const parts = String(co.id || "").split("+");
+  return parts[1] || String(co.id || "课程").split(":").pop() || "课程";
+}
+
+/** 列出所有已登记的课程（内置 + 用户自己粘的） */
+app.get("/api/courses", (req, res) => {
+  const list = Object.entries(COURSES).map(([key, co]) => ({
+    key,
+    id: co.id,
+    cid: co.cid || CID,
+    entry: co.entry,
+    player: co.player || "_utalk_default",
+    nodes: co.nodes || 0,
+    name: courseLabel(co),
+    builtin: !co.custom,
+  }));
+  res.json({ ok: true, courses: list, cid: CID });
+});
+
+/**
+ * 粘贴任意课时链接 → 登记成可刷课程
+ * 例：https://ucontent.unipus.cn/_utalk_default/pc.html?cid=1064841#/course-v1:unipus+xxx+2017_09/courseware/u1/u1g1/u1g8/p_1
+ */
+app.post("/api/course/add", (req, res) => {
+  const raw = (req.body && (req.body.url || req.body.link)) || "";
+  const p = parseCourseUrl(raw);
+  if (!p) {
+    return res.json({
+      ok: false,
+      error: "链接里没解析出 cid 和 course-v1。要在播放器里打开某一课时，再复制地址栏整条链接。",
+    });
+  }
+
+  const key = courseKey(p.cid, p.slug);
+  const existed = !!COURSES[key];
+
+  COURSES[key] = {
+    id: p.courseId,
+    cid: p.cid,
+    entry: p.entry,
+    player: p.player,
+    name: courseLabel({ id: p.courseId }),
+    nodes: existed ? COURSES[key].nodes : 0,
+    custom: true,
+  };
+
+  say(`已登记课程 ${key}（${COURSES[key].name}，cid=${p.cid}，${p.player}）`, "ok");
+  saveCourses();
+  broadcast({ type: "courses-updated", key });
+
+  res.json({
+    ok: true,
+    key,
+    existed,
+    course: {
+      key,
+      id: COURSES[key].id,
+      cid: COURSES[key].cid,
+      entry: COURSES[key].entry,
+      player: COURSES[key].player,
+      name: COURSES[key].name,
+    },
+  });
+});
+
+/** 移除自定义课程（内置两个不能删） */
+app.post("/api/course/remove", (req, res) => {
+  const key = String((req.body && req.body.key) || "");
+  if (!COURSES[key]) return res.json({ ok: false, error: "没有这门课" });
+  if (!COURSES[key].custom) return res.json({ ok: false, error: "内置课程不能删" });
+  delete COURSES[key];
+  saveCourses();
+  broadcast({ type: "courses-updated", key });
   res.json({ ok: true });
 });
 
@@ -1146,6 +1298,8 @@ app.post("/api/detach", async (req, res) => {
     res.json({ ok: true });
   } catch (e) { res.json({ ok: false, error: String(e && e.message) }); }
 });
+
+loadCourses();
 
 const server = app.listen(PORT, "127.0.0.1", () => {
   console.log("");
