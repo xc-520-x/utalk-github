@@ -53,8 +53,11 @@ $E = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $E)) { $E = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
 $U = "$env:LOCALAPPDATA\utalk-edge-profile"
 if (-not (Test-Path $U)) { New-Item -ItemType Directory $U -Force | Out-Null }
-Start-Process $E -ArgumentList "--remote-debugging-port=9223","--user-data-dir=$U","https://utalk.unipus.cn/page/homePage.html"
+Start-Process $E -ArgumentList "--remote-debugging-port=9223","--user-data-dir=$U","--use-fake-ui-for-media-stream","https://utalk.unipus.cn/page/homePage.html"
 Start-Sleep -Seconds 10
+
+--use-fake-ui-for-media-stream 这个参数不能省。口语题要录音，少了它会整轮报「没有权限」。
+
 验证：
 (Invoke-WebRequest http://127.0.0.1:9223/json/version -UseBasicParsing).Content
 预期返回一段 JSON，里面有 "Browser":"Edg/..."。
@@ -70,10 +73,18 @@ Start-Sleep -Seconds 6
 预期返回 200。
 如果失败，把 Get-Content .\server.err.log 的内容贴给我。
 
-【第 6 步：验证接管】
+【第 6 步：接管并检查麦克风】
 Invoke-RestMethod http://127.0.0.1:7788/api/attach -Method POST
-预期返回 ok=True 和 hasUnipus=True。
-如果 ok=False，把 error 字段原样贴给我。
+预期返回 ok=True，"mic" 字段里四个域名都是 "granted"。
+
+然后单独确认一次麦克风：
+Invoke-RestMethod http://127.0.0.1:7788/api/mic
+预期返回 state 为 "granted"。
+
+如果 state 是 "denied" 或 "prompt"，执行：
+Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
+再查一次 /api/mic，确认变成 "granted"。
+还是不行就把这两次的完整返回贴给我。
 
 【第 7 步：告诉我结果】
 汇报这几项：
@@ -81,12 +92,14 @@ Invoke-RestMethod http://127.0.0.1:7788/api/attach -Method POST
 - 使用的 Edge 路径
 - 9223 端口是否通
 - 7788 面板是否通
-- 第 6 步的完整返回
+- 第 6 步 attach 的完整返回（含 mic 字段）
+- /api/mic 的 state 值
 
 然后提醒我：去 Edge 窗口里用「验证码登录」登进 utalk。
 
 【注意】
 - 第 4 步和第 5 步必须用 Start-Process 后台启动，直接跑会阻塞
+- 第 4 步的 --use-fake-ui-for-media-stream 不能删，删了口语题全部失败
 - 不要修改 server.mjs 的任何代码
 - 不要代替我输入账号密码
 - 每一步验证不通过就停下，不要说"应该可以了"
@@ -106,7 +119,29 @@ Invoke-RestMethod http://127.0.0.1:7788/api/attach -Method POST
 
 浏览器打开 **http://127.0.0.1:7788**，点「**接管已开的浏览器**」。
 
-面板会显示「已登录：你的名字」。
+面板会做三件事，每件都有显示：
+
+| 面板显示 | 含义 | 不对怎么办 |
+|---|---|---|
+| **已登录：你的名字** | 登录态认到了 | 显示「识别不到」就看下面的标签页列表 |
+| **utalk 标签页 列表** | 列出所有 utalk 页，点哪行切哪行 | 登录发生在新标签页时，点中那一行 |
+| **麦克风 已授权** | 口语录音权限有了 | 显示「被拒绝」就点「授权麦克风」 |
+
+### 第 2.5 步：确认麦克风（很重要）
+
+口语题（`shortAnswer` / `roleplay` / 录音题）要录你说话。**没授权会整轮报「没有权限」，180 页全废。**
+
+面板「账号」区域有一行：
+
+```
+麦克风（口语录音）  [已授权]  [授权麦克风]
+```
+
+- 绿色 **已授权** → 直接跳过，不用管
+- 红色 **被拒绝** → 点「授权麦克风」
+- 黄色 **未授权** → 点「授权麦克风」
+
+点完还是不行，就在 Edge 里手动点开任意一个口语题，地址栏出现麦克风图标时选「允许」，再回面板点一次「授权麦克风」。
 
 ### 第 3 步：勾课程，开刷
 
@@ -147,10 +182,30 @@ Invoke-RestMethod http://127.0.0.1:7788/api/attach -Method POST
 启动Edge.bat   →  开浏览器
 启动.bat       →  开面板
 点「接管已开的浏览器」
+看麦克风是不是「已授权」
 点「开始刷课」
 ```
 
 登录一次能管很久，Edge 的 profile 会记住会话。
+
+---
+
+## 接口一览（给 agent 用）
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/api/state` | 运行状态、登录信息、两门课进度 |
+| POST | `/api/attach` | 接管 9223 上的浏览器，返回 `tabs` / `picked` / `mic` |
+| GET | `/api/pages` | 列出所有 utalk 标签页，带 `id`、`score`、登录线索 |
+| POST | `/api/pick-page` | 选中某页，body `{"id": 3}` 或 `{"index": 0}` |
+| POST | `/api/check` | 检测登录态，返回 `state`：`ok` / `login` / `school` / `unknown` / `noctx` / `nopage` |
+| GET | `/api/mic` | 麦克风权限：`granted` / `denied` / `prompt` |
+| POST | `/api/mic/grant` | 给 unipus 四个域名授权麦克风 |
+| POST | `/api/open-login` | 打开登录页，异步等用户登 |
+| POST | `/api/run` | 开始刷课 |
+| POST | `/api/stop` | 停止 |
+| POST | `/api/detach` | 断开接管，不关你的浏览器 |
+| POST | `/api/reset` | 清状态重新登录 |
 
 ---
 
@@ -193,7 +248,53 @@ npm start
 
 **Q：接管成功了但显示「没检测到登录态」**
 
+两种情况：
+
+**① 登录发生在新标签页里**（最常见）
+
+面板「账号」区域会列出所有 utalk 标签页，每行左边标着状态：
+
+```
+已登录   Utalk  ← 点这一行
+登录页   Utalk
+卡在学校 Utalk
+```
+
+点中显示「已登录」的那一行，面板会自动重新检测。
+
+② 只有一个标签页且是登录页
+
 在 Edge 窗口里登录 utalk，然后回面板点「重新检测登录状态」。
+
+**Q：刷课日志全是「失败：没有权限」**
+
+**这是麦克风没授权，不是登录问题，也不是限流。**
+
+`shortAnswer`、`roleplay`、`scoopforsentencesrecord` 这些口语题要录音，浏览器不给麦克风权限就直接失败。
+
+三步解决：
+
+```
+1. 面板「账号」区点「授权麦克风」→ 显示绿色「已授权」
+2. 还是不行：在 Edge 里点开任意口语题，地址栏麦克风图标选「允许」
+3. 确认 Edge 是用 启动Edge.bat 打开的（它带 --use-fake-ui-for-media-stream）
+```
+
+授权后重跑，**已成功的页会自动跳过，不会重复提交**。
+
+**Q：卡在「选择学校」，选完提示「学校暂未支持」**
+
+这不是本工具的问题。统一登录把浏览器带回 utalk 后，平台自己弹的学校验证。
+
+处理顺序：
+
+```
+1. 关掉旧标签页，在 Edge 里手动打开 https://utalk.unipus.cn/
+2. 用你平时能登进去的方式登录
+3. 回面板点「接管已开的浏览器」→ 点中已登录的那一行
+```
+
+如果官网手动打开也是同样提示，说明是账号与学校的关联问题，得找学校教务或外研社客服。
 
 **Q：刷到一半出现「操作过于频繁」**
 
@@ -252,6 +353,9 @@ utalk-github/
 - 刷课逻辑：从页面 redux store 读课程树拿真实路径 → 读 `courseSummary` 拿真实题数 → 直接 POST 提交接口
 - 平台服务端不复算分数，客户端给多少存多少
 - 安全速率实测 60 秒/页，21 页连发零失败
+- 标签页选择用 `WeakMap` 分配稳定 id，不依赖 `ctx.pages()` 的数组顺序
+- 登录态靠多信号判断：页面用户名 / `localStorage.jwtToke` / 课程字样，任一命中即算登录
+- 麦克风权限通过 CDP `grantPermissions` 直接下发，不弹窗
 
 ---
 

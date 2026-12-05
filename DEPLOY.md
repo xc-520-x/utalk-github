@@ -46,8 +46,11 @@ $E = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 if (-not (Test-Path $E)) { $E = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
 $U = "$env:LOCALAPPDATA\utalk-edge-profile"
 if (-not (Test-Path $U)) { New-Item -ItemType Directory $U -Force | Out-Null }
-Start-Process $E -ArgumentList "--remote-debugging-port=9223","--user-data-dir=$U","https://utalk.unipus.cn/page/homePage.html"
+Start-Process $E -ArgumentList "--remote-debugging-port=9223","--user-data-dir=$U","--use-fake-ui-for-media-stream","https://utalk.unipus.cn/page/homePage.html"
 Start-Sleep -Seconds 10
+
+--use-fake-ui-for-media-stream 不能省。口语题要录音，少了它会整轮报「没有权限」。
+
 验证：
 (Invoke-WebRequest http://127.0.0.1:9223/json/version -UseBasicParsing).Content
 预期返回一段 JSON，里面有 "Browser":"Edg/..."。
@@ -63,10 +66,18 @@ Start-Sleep -Seconds 6
 预期返回 200。
 如果失败，把 Get-Content .\server.err.log 的内容贴给我。
 
-【第 6 步：验证接管】
+【第 6 步：接管并检查麦克风】
 Invoke-RestMethod http://127.0.0.1:7788/api/attach -Method POST
-预期返回 ok=True 和 hasUnipus=True。
-如果 ok=False，把 error 字段原样贴给我。
+预期返回 ok=True，"mic" 字段里四个域名都是 "granted"。
+
+单独确认麦克风：
+Invoke-RestMethod http://127.0.0.1:7788/api/mic
+预期返回 state 为 "granted"。
+
+如果 state 是 "denied" 或 "prompt"：
+Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
+再查一次 /api/mic 确认变成 "granted"。
+还是不行就把这两次的完整返回贴给我。
 
 【第 7 步：告诉我结果】
 汇报这几项：
@@ -74,7 +85,8 @@ Invoke-RestMethod http://127.0.0.1:7788/api/attach -Method POST
 - 使用的 Edge 路径
 - 9223 端口是否通
 - 7788 面板是否通
-- 第 6 步的完整返回
+- 第 6 步 attach 的完整返回（含 mic 字段）
+- /api/mic 的 state 值
 
 然后提醒我：去 Edge 窗口里用「验证码登录」登进 utalk。
 

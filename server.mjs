@@ -715,6 +715,13 @@ async function runner(courses, gap, maxMin, rate) {
     for (const [k, v] of Object.entries(final)) {
       if (v) say(`  ${k} ${COURSES[k].name}：进度 ${v.progress}%  正确率 ${v.correct}%`, "ok");
     }
+
+    if (micBlocked) {
+      say("", "warn");
+      say("本轮有页面因为麦克风权限失败。", "warn");
+      say("处理：面板点「授权麦克风」，或在浏览器里点开任意口语题 → 地址栏麦克风图标 → 允许。", "warn");
+      say("授权后重跑即可，已成功的页会自动跳过，不会重复提交。", "ok");
+    }
     broadcast({ type: "done", final, summary });
   } catch (e) {
     say("执行出错：" + (e && e.message), "err");
