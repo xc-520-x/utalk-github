@@ -30,7 +30,7 @@ echo   浏览器: %EDGE%
 echo   数据目录: %UDD%
 echo.
 
-start "" "%EDGE%" --remote-debugging-port=%PORT% --user-data-dir="%UDD%" "https://utalk.unipus.cn/page/homePage.html"
+start "" "%EDGE%" --remote-debugging-port=%PORT% --user-data-dir="%UDD%" --use-fake-ui-for-media-stream "https://utalk.unipus.cn/page/homePage.html"
 
 echo   已启动，等待端口就绪...
 timeout /t 4 >nul

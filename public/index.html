@@ -255,6 +255,13 @@
           <div id="tabs-list" style="display:flex;flex-direction:column;gap:6px"></div>
         </div>
 
+        <div id="mic-box" style="margin-bottom:14px;display:flex;align-items:center;gap:10px;font-size:12px;flex-wrap:wrap">
+          <span style="color:#8a99ad">麦克风（口语录音）</span>
+          <span id="mic-state" style="color:#8a99ad;font-weight:600">未检测</span>
+          <button class="btn ghost" id="btn-mic" style="padding:2px 9px;font-size:11px">授权麦克风</button>
+          <span style="color:#4d5a6e;font-size:11px">口语题不授权会一直报「没有权限」</span>
+        </div>
+
         <div class="note" style="margin-bottom:14px">
           推荐流程：先双击 <b>启动Edge.bat</b> 打开浏览器 → 在里面登录一次 utalk → 回来点「接管已开的浏览器」。
           之后每次刷课都不会再弹新窗口，也不用重新登录。
@@ -645,6 +652,7 @@ $('btn-attach').onclick = async () => {
 
     // 接管后先渲染标签页列表，再检测登录态
     renderTabs(r.tabs, r.picked);
+    checkMic();
     setLine($('login-status'), '已接管浏览器，正在检测登录状态…', 'warn');
     await checkLoginAfterAttach();
   } catch (e) {
@@ -734,6 +742,49 @@ async function refreshTabs() {
   } catch (e) {}
 }
 
+/* ---------- 麦克风权限 ---------- */
+const MIC_LABEL = {
+  granted: ['已授权', '#3ddc84'],
+  denied: ['被拒绝', '#ff5c5c'],
+  prompt: ['未授权', '#ffb020'],
+  unsupported: ['无法检测', '#8a99ad'],
+  noctx: ['未接管', '#8a99ad'],
+  nopage: ['没有页面', '#8a99ad'],
+};
+
+async function checkMic() {
+  const el = $('mic-state');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/mic').then((x) => x.json());
+    const s = r.state || (r.ok ? 'unknown' : 'noctx');
+    const [txt, color] = MIC_LABEL[s] || ['未知', '#8a99ad'];
+    el.textContent = txt;
+    el.style.color = color;
+  } catch (e) {
+    el.textContent = '检测失败';
+    el.style.color = '#8a99ad';
+  }
+}
+
+if ($('btn-mic')) {
+  $('btn-mic').onclick = async () => {
+    const b = $('btn-mic');
+    b.disabled = true;
+    b.textContent = '授权中…';
+    try {
+      const r = await fetch('/api/mic/grant', { method: 'POST' }).then((x) => x.json());
+      if (r.ok) addLog('麦克风已授权，口语题可以正常刷了', 'ok');
+      else addLog('麦克风授权失败：' + (r.error || JSON.stringify(r.results || {})), 'err');
+      await checkMic();
+    } catch (e) {
+      addLog('授权请求失败：' + e.message, 'err');
+    }
+    b.disabled = false;
+    b.textContent = '授权麦克风';
+  };
+}
+
 if ($('btn-tabs')) {
   $('btn-tabs').onclick = async () => {
     $('btn-tabs').disabled = true;
@@ -768,6 +819,7 @@ async function checkLoginAfterAttach() {
   } catch (e) {
     setLine($('login-status'), '检测失败：' + e.message, 'err');
   }
+  checkMic();
 }
 
 /* ---------- 验证码登录 ---------- */

@@ -82,7 +82,7 @@ curl -s -m 3 http://127.0.0.1:9223/json/version >nul 2>nul
 if not errorlevel 1 (
     echo   端口 9223 已就绪，复用现有浏览器
 ) else (
-    start "" "!EDGE!" --remote-debugging-port=9223 --user-data-dir="!UDD!" "https://utalk.unipus.cn/page/homePage.html"
+    start "" "!EDGE!" --remote-debugging-port=9223 --user-data-dir="!UDD!" --use-fake-ui-for-media-stream "https://utalk.unipus.cn/page/homePage.html"
     echo   等待浏览器就绪...
     set READY=0
     for /l %%i in (1,1,15) do (

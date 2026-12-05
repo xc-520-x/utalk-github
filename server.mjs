@@ -52,6 +52,7 @@ let loginAbort = false;    // true = 用户点了「暂停」，中断登录等�
 let paused = false;        // true = 当前处于暂停态
 let profile = { name: "", ok: false };
 let courseState = { "286": null, "309": null };
+let micBlocked = false;      // true = 本轮遇到过麦克风权限失败
 
 /* ============================================================
  * 浏览器
@@ -223,6 +224,54 @@ function pageById(id) {
   return all.find((p) => pid(p) === Number(id)) || null;
 }
 
+/* ============================================================
+ * 麦克风权限
+ * 口语题（shortAnswer / roleplay / sentence record）要录音，
+ * 没有麦克风权限就会报「没有权限」，整轮全废
+ * ========================================================== */
+const MIC_ORIGINS = [
+  "https://ucontent.unipus.cn",
+  "https://utalk.unipus.cn",
+  "https://www.unipus.cn",
+  "https://unipus.cn",
+];
+
+/** 给这些站点直接授权麦克风，不等用户点弹窗 */
+async function grantMic() {
+  if (!ctx) return { ok: false, error: "还没接管浏览器" };
+  const results = {};
+  let anyOk = false;
+  for (const origin of MIC_ORIGINS) {
+    try {
+      await ctx.grantPermissions(["microphone"], { origin });
+      results[origin] = "granted";
+      anyOk = true;
+    } catch (e) {
+      results[origin] = String((e && e.message) || e).slice(0, 90);
+    }
+  }
+  return { ok: anyOk, results };
+}
+
+/** 读当前页面的麦克风权限状态 */
+async function micState() {
+  if (!pageAlive()) return { ok: false, state: "nopage", error: "没有可用的页面" };
+  try {
+    return await page.evaluate(async () => {
+      const out = { state: "unknown", origin: location.origin, href: location.href.slice(0, 80) };
+      try {
+        const st = await navigator.permissions.query({ name: "microphone" });
+        out.state = st.state; // granted / denied / prompt
+      } catch (e) {
+        out.state = "unsupported";
+      }
+      return out;
+    });
+  } catch (e) {
+    return { ok: false, state: "error", error: String((e && e.message) || e).slice(0, 80) };
+  }
+}
+
 async function ensureBrowser() {
   if (ctx) {
     try { await ctx.pages(); return ctx; } catch (e) { ctx = null; page = null; }
@@ -248,9 +297,16 @@ async function ensureBrowser() {
     channel: "msedge",
     headless: false,
     viewport: { width: 1280, height: 820 },
-    args: ["--disable-blink-features=AutomationControlled", "--start-maximized"],
+    permissions: ["microphone"],
+    args: [
+      "--disable-blink-features=AutomationControlled",
+      "--start-maximized",
+      // 口语题要录音：自动同意麦克风授权弹窗，否则整轮报「没有权限」
+      "--use-fake-ui-for-media-stream",
+    ],
   });
   page = ctx.pages()[0] || (await ctx.newPage());
+  await grantMic().catch(() => {});
   say("浏览器已启动", "ok");
   return ctx;
 }
@@ -605,8 +661,17 @@ async function runCourse(key, gap, maxMin, rate) {
       say(`  [${i + 1}/${need.length}] ${t.leaf} ${baseMap[t.leaf]} ${qLen}题 成功`, "ok");
     } else {
       fail++;
-      say(`  [${i + 1}/${need.length}] ${t.leaf} ${baseMap[t.leaf]} 失败：${r.msg}`.slice(0, 140), "err");
-      if (String(r.msg).includes("600002") && qLen > 0) {
+      const msg = String(r.msg || "");
+      say(`  [${i + 1}/${need.length}] ${t.leaf} ${baseMap[t.leaf]} 失败：${msg}`.slice(0, 140), "err");
+
+      // 录音题没麦克风权限 → 给能直接照做的修法，别只留一句「没有权限」
+      if (/没有权限|无权限|permission/i.test(msg)) {
+        micBlocked = true;
+        say("  → 这是麦克风权限问题：口语题要录音，浏览器没给授权。", "warn");
+        say("  → 面板点「授权麦克风」；不行就在浏览器里点开任意口语题，地址栏麦克风图标选「允许」。", "warn");
+      }
+
+      if (msg.includes("600002") && qLen > 0) {
         say("  遇到限流，暂停 30 分钟后再继续", "warn");
         break;
       }
@@ -816,7 +881,17 @@ app.post("/api/run", async (req, res) => {
   const list = courses.filter((c) => COURSES[c]);
   if (!list.length) return res.json({ ok: false, error: "未选择课程" });
 
-  res.json({ ok: true });
+  // 开跑先把麦克风授权掉：口语题要录音，没权限会整轮报「没有权限」
+  micBlocked = false;
+  await grantMic().catch(() => {});
+  const micNow = await micState().catch(() => ({ state: "unknown" }));
+  if (micNow.state === "denied") {
+    say("麦克风被浏览器拒绝：口语题会全部失败。点面板「授权麦克风」，或在浏览器里手动允许。", "warn");
+  } else if (micNow.state === "prompt") {
+    say("麦克风还没授权，已尝试自动授权。若仍报「没有权限」，去浏览器里允许一次。", "warn");
+  }
+
+  res.json({ ok: true, mic: micNow.state || "unknown" });
   runner(list, Math.max(30000, Number(gap) || 60000), Number(maxMin) || 240, Number(rate) || 0.95);
 });
 
@@ -868,6 +943,9 @@ app.post("/api/attach", async (req, res) => {
   const best = await pickBestPage();
   const tabs = await listPages();
 
+  // 接管时顺手把麦克风授权掉，免得刷到口语题才发现「没有权限」
+  const mic = await grantMic().catch(() => ({ ok: false, results: {} }));
+
   res.json({
     ok: true,
     attached: true,
@@ -877,6 +955,7 @@ app.post("/api/attach", async (req, res) => {
     urls: r.urls.slice(0, 10),
     tabs,
     picked: best || null,
+    mic,
     hint: best
       ? `已选中：${best.title || best.url.slice(0, 50)}`
       : r.hasUnipus
@@ -938,6 +1017,23 @@ app.post("/api/pick-page", async (req, res) => {
   const probe = await probePage(p);
   say(`已切换到标签页：${url.slice(0, 60)}`, "ok");
   res.json({ ok: true, id: pid(p), url, ...probe });
+});
+
+/** 查麦克风权限状态 */
+app.get("/api/mic", async (req, res) => {
+  if (!attached || !ctx) return res.json({ ok: false, state: "noctx", error: "还没有接管浏览器" });
+  const st = await micState();
+  res.json({ ok: true, ...st });
+});
+
+/** 一键授权麦克风 */
+app.post("/api/mic/grant", async (req, res) => {
+  if (!attached || !ctx) return res.json({ ok: false, error: "还没有接管浏览器" });
+  const r = await grantMic();
+  const st = await micState().catch(() => ({}));
+  if (r.ok) say("已授权麦克风（口语录音用）", "ok");
+  else say("麦克风授权失败：" + JSON.stringify(r.results).slice(0, 120), "warn");
+  res.json({ ok: r.ok, results: r.results, state: st.state || "unknown" });
 });
 
 /** 纯检测：读当前页面状态，不做任何导航 */
