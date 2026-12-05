@@ -621,20 +621,56 @@ async function scanState(leaves, courseId) {
 
 async function loadPool() {
   return await evalPage(() => {
-    const list = [], seen = new Set();
-    Object.keys(localStorage).forEach((k) => {
+    const list = [];
+    const seen = new Set();
+
+    // 只认真的录音地址：speech-proxy/{uid}/ 或音频文件后缀
+    const isRec = (u) =>
+      typeof u === "string" &&
+      /^https?:\/\//.test(u) &&
+      (/speech-proxy\/\d+\//.test(u) || /\.(mp3|wav|m4a|ogg|webm)(\?|$)/i.test(u));
+
+    const push = (rec) => {
+      const u = rec && rec.recordUrl;
+      if (!isRec(u) || seen.has(u)) return;
+      seen.add(u);
+      list.push(rec);
+    };
+
+    // 递归扫，不限 p_1 这一种结构
+    const walk = (node, depth) => {
+      if (!node || depth > 6) return;
+      if (Array.isArray(node)) {
+        for (const n of node) walk(n, depth + 1);
+        return;
+      }
+      if (typeof node !== "object") return;
+      if (typeof node.recordUrl === "string") push(node);
+      for (const k of Object.keys(node)) {
+        const v = node[k];
+        if (v && typeof v === "object") walk(v, depth + 1);
+      }
+    };
+
+    // 1) localStorage + sessionStorage 全量
+    for (const store of [localStorage, sessionStorage]) {
       try {
-        const o = JSON.parse(localStorage.getItem(k));
-        const p1 = o && o.p_1;
-        if (!p1) return;
-        Object.values(p1).forEach((b) => {
-          if (!b || typeof b !== "object") return;
-          Object.values(b).forEach((r) => {
-            if (r && r.recordUrl && !seen.has(r.recordUrl)) { seen.add(r.recordUrl); list.push(r); }
-          });
-        });
+        for (let i = 0; i < store.length; i++) {
+          const raw = store.getItem(store.key(i));
+          if (!raw || raw.length > 2000000) continue;
+          if (raw.indexOf("recordUrl") < 0 && raw.indexOf("speech-proxy") < 0) continue;
+          try { walk(JSON.parse(raw), 0); } catch (e) {}
+        }
       } catch (e) {}
-    });
+    }
+
+    // 2) redux store（有的课程数据只活在内存里）
+    try {
+      const s = window.withReduxStore((st) => (st.getState ? st.getState() : st))();
+      walk(s.courseSummary || {}, 0);
+      walk(s.courseStructure || {}, 0);
+    } catch (e) {}
+
     return list;
   });
 }
@@ -672,9 +708,83 @@ async function submitOne(courseId, leaf, nq, rec, rate) {
         body: JSON.stringify({ enable_mistake: false, version: "default", record_version: j.ver, state: JSON.stringify(state), specific_scores: spec, answers: ans }),
       });
       const t = await r.text();
-      return { ok: t.indexOf('"code":0') >= 0, msg: t.slice(0, 90) };
-    } catch (e) { return { ok: false, msg: String(e).slice(0, 50) }; }
+      let code = null;
+      let msg = "";
+      try {
+        const p = JSON.parse(t);
+        code = p.code;
+        msg = p.msg || p.message || p.error || "";
+      } catch (e) {}
+      return {
+        ok: t.indexOf('"code":0') >= 0,
+        code,
+        status: r.status,
+        msg: String(msg || t).slice(0, 120),
+        text: t.replace(/\s+/g, " ").slice(0, 300),
+      };
+    } catch (e) { return { ok: false, msg: String(e).slice(0, 60), text: "" }; }
   }).catch(() => ({ ok: false, msg: "eval error" }));
+}
+
+/** 判失败属于哪一类 —— 600002 不能一律当限流 */
+function classifyFail(r) {
+  const t = String((r && (r.text || r.msg)) || "");
+  const c = String((r && r.code) == null ? "" : r.code);
+
+  if (/没有权限|无权限|permission|unauthor|forbidden|401|403/i.test(t)) return "perm";
+  if (/频繁|频率|过快|太快|too many|rate.?limit|操作过于/i.test(t)) return "rate";
+  if (/invalid|len|slice|参数|格式|缺少|不存在|not found/i.test(t)) return "shape";
+  if (c === "600002" || /600002/.test(t)) return "600002";
+  return "other";
+}
+
+/** 纯内容 / 词汇页打点：只推进度，不交分数 */
+async function markPure(courseId, leaf) {
+  await evalPage(`window.__P=${JSON.stringify({ course: courseId, leaf })};`).catch(() => {});
+  return await evalPage(async () => {
+    const j = window.__P;
+
+    // 打点接口在 ucontent 域，页面不在那儿就是跨域，fetch 直接被拦
+    if (!/ucontent\.unipus\.cn$/.test(location.hostname)) {
+      const host = location.hostname;
+      const why = /sso|login|accounts/i.test(host)
+        ? "当前被跳到了登录页（" + host + "），先登录再打点。"
+        : "页面不在 ucontent.unipus.cn（当前 " + host + "），跨域会被拦。先导航到播放器页再打点。";
+      return { ok: false, code: null, text: why };
+    }
+
+    const tok = localStorage.jwtToke || "";
+    const csrf = (/csrftoken=([\w\d%]+)/.exec(document.cookie) || [])[1] || "";
+    const H = {
+      "X-ANNOTATOR-AUTH-TOKEN": tok,
+      "X-CSRFTOKEN": csrf,
+      "Content-Type": "application/json",
+      "uni-client-ver": "fcc3421e",
+      "uni-ucontent-ver": "fcc3421e",
+    };
+    try {
+      const r = await fetch(
+        `https://ucontent.unipus.cn/api/mobile/user_group/${j.course}/${j.leaf}/progress/`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: H,
+          body: JSON.stringify({
+            status: 1,
+            rid: `flowengine:studyStatus:1:${j.leaf}`,
+            groupId: j.leaf,
+            version: "default",
+          }),
+        }
+      );
+      const t = await r.text();
+      let code = null;
+      try { code = JSON.parse(t).code; } catch (e) {}
+      return { ok: t.indexOf('"code":0') >= 0, code, status: r.status, text: t.replace(/\s+/g, " ").slice(0, 200) };
+    } catch (e) {
+      return { ok: false, text: String(e).slice(0, 80) };
+    }
+  }).catch(() => ({ ok: false, text: "eval error" }));
 }
 
 async function runCourse(key, gap, maxMin, rate) {
@@ -706,6 +816,13 @@ async function runCourse(key, gap, maxMin, rate) {
 
   const pool = await loadPool();
   say(`音频引用池 ${pool.length} 条`);
+  if (!pool.length) {
+    say("  池子为空：这门课在你账号下还没留下过录音记录。", "warn");
+    say("  口语题会以空音频地址提交。平台若不复核音频能过；复核就不认。", "warn");
+    say("  想让池子有货：在浏览器里手动做一题口语（录一句就行），再回来重跑。", "warn");
+  } else {
+    say(`  示例 ${String(pool[0].recordUrl || "").slice(-46)}`, "ok");
+  }
 
   let ok = 0, fail = 0;
   const t0 = Date.now();
@@ -740,17 +857,22 @@ async function runCourse(key, gap, maxMin, rate) {
     } else {
       fail++;
       const msg = String(r.msg || "");
+      const kind = classifyFail(r);
       say(`  [${i + 1}/${need.length}] ${t.leaf} ${baseMap[t.leaf]} 失败：${msg}`.slice(0, 140), "err");
 
-      // 录音题没麦克风权限 → 给能直接照做的修法，别只留一句「没有权限」
-      if (/没有权限|无权限|permission/i.test(msg)) {
+      if (kind === "perm") {
         micBlocked = true;
-        say("  → 这是麦克风权限问题：口语题要录音，浏览器没给授权。", "warn");
+        say("  → 麦克风权限问题：口语题要录音，浏览器没给授权。", "warn");
         say("  → 面板点「授权麦克风」；不行就在浏览器里点开任意口语题，地址栏麦克风图标选「允许」。", "warn");
-      }
-
-      if (msg.includes("600002") && qLen > 0) {
-        say("  遇到限流，暂停 30 分钟后再继续", "warn");
+      } else if (kind === "rate") {
+        say("  → 平台限流，停 30 分钟再跑。已完成的页会自动跳过。", "warn");
+        break;
+      } else if (kind === "shape") {
+        say("  → 提交结构和平台对不上（题数或字段）。下一轮会重读题数，先跳过这页。", "warn");
+      } else if (kind === "600002") {
+        say("  → 600002 但题数已读出 qLen=" + qLen + "，这不是限流。", "warn");
+        say("  → 可能是接口字段变了，或这个账号对这门课没权限。别傻等 30 分钟。", "warn");
+        say("  → 原始返回：" + String(r.text || "").slice(0, 180), "warn");
         break;
       }
     }
@@ -758,7 +880,47 @@ async function runCourse(key, gap, maxMin, rate) {
     await sleep(gap);
   }
 
-  return { ok, fail };
+  /* ---- 不计分页打点：purecontent / vocabulary 只推进度，不交分 ---- */
+  const pure = tree.filter((t) => TEXT_BASE.includes(t.base));
+  let pOk = 0;
+  let pFail = 0;
+
+  if (pure.length) {
+    say(`\n标记不计分页 ${pure.length} 个（学习目标 / 视频 / 词汇）`);
+    for (let i = 0; i < pure.length; i++) {
+      if (stopFlag) { say("已手动停止打点", "warn"); break; }
+      const t = pure[i];
+      const p = pathMap[t.leaf];
+      if (!p) continue;
+
+      await page
+        .goto(`https://ucontent.unipus.cn/${co.player || "_utalk_default"}/pc.html?cid=${co.cid || CID}#/${co.id}/courseware/${p}/p_1`, { waitUntil: "commit" })
+        .catch(() => {});
+      await sleep(6000);
+
+      const r = await markPure(co.id, t.leaf);
+      if (r.ok) {
+        pOk++;
+        say(`  [${i + 1}/${pure.length}] ${t.leaf} ${t.base} 已标记`, "ok");
+      } else {
+        pFail++;
+        const raw = String(r.text || "");
+        say(`  [${i + 1}/${pure.length}] ${t.leaf} ${t.base} 打点失败：${raw.slice(0, 110)}`.slice(0, 150), "warn");
+
+        // 参数被拒说明接口变了，继续跑只是烧时间
+        if (/not found|invalid|404|参数|缺少/i.test(raw)) {
+          say("  → 打点接口参数可能变了，先停下。把这条返回发出来。", "warn");
+          break;
+        }
+      }
+
+      broadcast({ type: "progress", course: key, done: i + 1, total: pure.length, ok: pOk, fail: pFail });
+      await sleep(2000);
+    }
+    say(`不计分页：成功 ${pOk} / 失败 ${pFail}`, pOk === pure.length ? "ok" : "warn");
+  }
+
+  return { ok, fail, pureTotal: pure.length, pureOk: pOk, pureFail: pFail };
 }
 
 async function runner(courses, gap, maxMin, rate) {
@@ -967,6 +1129,56 @@ app.post("/api/resume", async (req, res) => {
   } catch (e) {
     broadcast({ type: "login-fail", error: String(e && e.message) });
   }
+});
+
+/** 自检：音频引用池有多少条、长什么样 */
+app.get("/api/pool", async (req, res) => {
+  if (!ctxAlive()) return res.json({ ok: false, error: NO_BROWSER, count: 0 });
+  const pool = await loadPool();
+  res.json({
+    ok: true,
+    count: pool.length,
+    empty: pool.length === 0,
+    sample: pool.slice(0, 3).map((r) => ({
+      url: String(r.recordUrl || "").slice(-70),
+      score: r.score,
+      type: r.type,
+    })),
+    hint:
+      pool.length > 0
+        ? "池子有货，口语题会复用这些录音地址"
+        : "池子为空：口语题会用空音频提交。去浏览器里手动做一题留个录音，再刷新。",
+  });
+});
+
+/**
+ * 自检：对某一页试跑打点，返回原始响应
+ * body { "course": "course-v1:...", "leaf": "u1g5", "cid": "1064841", "player": "_utalk_default" }
+ * 用来在正式刷课前确认打点接口参数还对
+ */
+app.post("/api/mark-test", async (req, res) => {
+  if (!ctxAlive()) return res.json({ ok: false, error: NO_BROWSER });
+  const body = req.body || {};
+  const courseId = String(body.course || "");
+  const leaf = String(body.leaf || "");
+  if (!courseId || !leaf) return res.json({ ok: false, error: "要 course 和 leaf 两个参数" });
+
+  // 打点接口是 ucontent 域的，先把页面挪到播放器页，否则跨域
+  const cid = String(body.cid || CID);
+  const player = String(body.player || "_utalk_default");
+  await page
+    .goto(`https://ucontent.unipus.cn/${player}/pc.html?cid=${cid}`, { waitUntil: "commit" })
+    .catch(() => {});
+  await sleep(7000);
+
+  const r = await markPure(courseId, leaf);
+  res.json({
+    ok: r.ok,
+    code: r.code == null ? null : r.code,
+    status: r.status || null,
+    raw: r.text || "",
+    pageHost: await evalPage(() => location.hostname).catch(() => ""),
+  });
 });
 
 app.post("/api/run", async (req, res) => {

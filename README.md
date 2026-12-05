@@ -282,6 +282,8 @@ https://ucontent.unipus.cn/_utalk_default/pc.html?cid=1064841#/course-v1:unipus+
 | POST | `/api/check` | 检测登录态，返回 `state`：`ok` / `login` / `school` / `unknown` / `noctx` / `nopage` |
 | GET | `/api/mic` | 麦克风权限：`granted` / `denied` / `prompt` |
 | POST | `/api/mic/grant` | 给 unipus 四个域名授权麦克风 |
+| GET | `/api/pool` | 音频引用池自检：几条、空没空 |
+| POST | `/api/mark-test` | 试跑打点，返回原始响应（`course` / `leaf` / `cid`） |
 | POST | `/api/open-login` | 打开登录页，异步等用户登 |
 | POST | `/api/run` | 开始刷课，body `{"courses":["286","c1088999_xxx"]}` |
 | POST | `/api/stop` | 停止 |
@@ -404,6 +406,52 @@ npm start
 
 日志会打「节点数 N（异常，重试）」，三次都异常就取树失败。
 
+**Q：日志出现「音频引用池 0 条」**
+
+池子是空的 —— 这门课在你账号下还没留下过录音记录。
+
+```
+口语题会用空音频地址提交。平台不复核音频能过，复核就不认。
+```
+
+想让池子有货：在浏览器里**手动做一题口语**，录一句就行，然后回来重跑。池子会扫 `localStorage`/`sessionStorage`/redux 里的 `speech-proxy/{你的uid}/` 地址。
+
+自检：
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:7788/api/pool
+```
+
+**Q：600002 到底是限流还是别的问题**
+
+以前一律当限流等 30 分钟，现在会分类：
+
+| 类别 | 判据 | 处置 |
+|---|---|---|
+| 权限 | 返回里有 `没有权限` / `401` / `403` | 授权麦克风 |
+| 限流 | 有 `频繁` / `rate limit` / `操作过于` | 停 30 分钟 |
+| 结构 | 有 `invalid` / `len` / `参数` | 重读题数，跳过这页 |
+| **未知 600002** | 题数已读出仍报 600002，且上面都不匹配 | **不是限流**，日志会打原始返回，别傻等 |
+
+**Q：不计分页（学习目标 / 视频 / 词汇）怎么算完成**
+
+刷完计分页后会自动跑一轮打点：
+
+```
+POST /api/mobile/user_group/{courseId}/{leaf}/progress/
+body { status:1, rid:"flowengine:studyStatus:1:<leaf>", groupId:"<leaf>", version:"default" }
+```
+
+286 有 102 个这种页，以前全部跳过、永远不算完成。现在会逐个标记。
+
+先验一次某个 leaf 再跑全量：
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:7788/api/mark-test -Method POST -ContentType 'application/json' -Body '{"course":"course-v1:unipus+kdxyspeaking+2017_05","leaf":"u0g1","cid":"1064841"}'
+```
+
+返回 `ok=true` 就说明参数对。返回 `raw` 里是原始报文，照它改。
+
 **Q：刷完为什么不是 100 分**
 课程总评 = 平时成绩 20 + 能力成绩 80。
 
@@ -456,6 +504,9 @@ utalk-github/
 - 标签页选择用 `WeakMap` 分配稳定 id，不依赖 `ctx.pages()` 的数组顺序
 - 登录态靠多信号判断：页面用户名 / `localStorage.jwtToke` / 课程字样，任一命中即算登录
 - 麦克风权限通过 CDP `grantPermissions` 直接下发，不弹窗
+- 音频引用池递归扫 `localStorage` + `sessionStorage` + redux，只收 `speech-proxy/{uid}/` 或音频后缀的地址
+- 不计分页（`purecontent` / `vocabulary`）走独立打点接口，只推进度不交分数
+- 失败按四类区分：权限 / 限流 / 结构 / 未知 600002，不再一律等 30 分钟
 
 ---
 
