@@ -224,6 +224,22 @@ function pageById(id) {
   return all.find((p) => pid(p) === Number(id)) || null;
 }
 
+/** 接管还活着吗；浏览器被关掉就顺手清状态 */
+function ctxAlive() {
+  if (!ctx) return false;
+  try {
+    ctx.pages();
+    return true;
+  } catch (e) {
+    ctx = null;
+    page = null;
+    attached = false;
+    return false;
+  }
+}
+
+const NO_BROWSER = "浏览器已关闭或还没接管。先双击「启动Edge.bat」，再点「接管已开的浏览器」。";
+
 /* ============================================================
  * 麦克风权限
  * 口语题（shortAnswer / roleplay / sentence record）要录音，
@@ -973,8 +989,8 @@ app.post("/api/attach", async (req, res) => {
 
 /** 列出所有 utalk 标签页，供面板显示/选择 */
 app.get("/api/pages", async (req, res) => {
-  if (!attached || !ctx) {
-    return res.json({ ok: false, error: "还没有接管浏览器", tabs: [] });
+  if (!ctxAlive()) {
+    return res.json({ ok: false, error: NO_BROWSER, tabs: [] });
   }
   try {
     const tabs = await listPages();
@@ -992,8 +1008,8 @@ app.get("/api/pages", async (req, res) => {
 
 /** 手动选中某个标签页（按 listPages 返回的 index） */
 app.post("/api/pick-page", async (req, res) => {
-  if (!attached || !ctx) {
-    return res.json({ ok: false, error: "还没有接管浏览器" });
+  if (!ctxAlive()) {
+    return res.json({ ok: false, error: NO_BROWSER });
   }
 
   const body = req.body || {};
@@ -1028,14 +1044,14 @@ app.post("/api/pick-page", async (req, res) => {
 
 /** 查麦克风权限状态 */
 app.get("/api/mic", async (req, res) => {
-  if (!attached || !ctx) return res.json({ ok: false, state: "noctx", error: "还没有接管浏览器" });
+  if (!ctxAlive()) return res.json({ ok: false, state: "noctx", error: NO_BROWSER });
   const st = await micState();
   res.json({ ok: true, ...st });
 });
 
 /** 一键授权麦克风 */
 app.post("/api/mic/grant", async (req, res) => {
-  if (!attached || !ctx) return res.json({ ok: false, error: "还没有接管浏览器" });
+  if (!ctxAlive()) return res.json({ ok: false, error: NO_BROWSER, results: {} });
   const r = await grantMic();
   const st = await micState().catch(() => ({}));
   if (r.ok) say("已授权麦克风（口语录音用）", "ok");
