@@ -103,6 +103,19 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 - 不要修改 server.mjs 的任何代码
 - 不要代替我输入账号密码
 - 每一步验证不通过就停下，不要说"应该可以了"
+
+【附加：想刷的课不在内置那两门里】
+内置只有 286 和 309。别的课这样加：
+1. 让我在 Edge 里打开那门课的任意一个课时
+2. 复制地址栏整条链接（要带 cid 和 course-v1）
+3. 调这个接口登记：
+   Invoke-RestMethod http://127.0.0.1:7788/api/course/add -Method POST -ContentType 'application/json' -Body '{"url":"<整条链接>"}'
+   预期返回 ok=true 和一个 key
+4. 确认课程表：
+   Invoke-RestMethod http://127.0.0.1:7788/api/courses
+5. 开始刷课时把那个 key 放进 courses 数组：
+   Invoke-RestMethod http://127.0.0.1:7788/api/run -Method POST -ContentType 'application/json' -Body '{"courses":["<key>"]}'
+课程树是运行时从页面读的，不写死节点数，所以任何能打开的课时都能跑。
 ```
 
 ---
@@ -145,7 +158,16 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 
 ### 第 3 步：勾课程，开刷
 
-切到「**开始刷课**」页 → 勾选 286 校园情景口语 → 点「**开始刷课**」。
+切到「**开始刷课**」页 → 勾选课程 → 点「**开始刷课**」。
+
+内置两门（默认已勾）：
+
+| 课程 | course-v1 | 节点数 |
+|---|---|---|
+| 校园情景口语 | `unipus+kdxyspeaking+2017_05` | 282 |
+| 四级口语开口说 | `Unipus+sxcet4speaking+2017_09` | 55 |
+
+**想刷别的课**：在「加一门课」框里粘一条课时链接，点「解析并添加」就行，见下面「课程范围」。
 
 下面的「实时输出」会滚动显示每页结果：
 
@@ -157,6 +179,62 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 [18:30:46] 音频引用池 122 条
 [18:31:56]   [1/148] u0g18 roleplay_old 1题 成功
 ```
+
+---
+
+## 课程范围（能刷哪些）
+
+**不再写死 286/309。** 课程树是从播放器页面的 redux store 现取的，所以只要链接能打开，课程就能跑。
+
+### 怎么加一门课
+
+在 Edge 里打开**任意一个课时**，复制地址栏整条链接：
+
+```
+https://ucontent.unipus.cn/_utalk_default/pc.html?cid=1064841#/course-v1:unipus+kdxyspeaking+2017_05/courseware/u0/u0g1/u0g514/u0g515/p_1
+```
+
+粘进面板「加一门课」→ 点「解析并添加」。链接里这三个字段是必须的：
+
+| 字段 | 从哪来 | 例子 |
+|---|---|---|
+| `cid` | `?cid=` 后面 | `1064841` |
+| `course-v1:…` | `#/` 后面一段 | `course-v1:unipus+kdxyspeaking+2017_05` |
+| 入口节点 | `courseware/` 后面 | `u0/u0g1/u0g514/u0g515` |
+
+加过的课存在 `courses.json` 里，重启不丢。右下角 `×` 可以删。
+
+### 支持三种播放器
+
+| 播放器 | 路径 | 说明 |
+|---|---|---|
+| utalk 1 | `_utalk_default` | 本工具默认，实测跑通 |
+| utalk 2 | `_utalk2_default` | 新版练一练，已支持解析 |
+| U校园旧版 | `_pc_default` | 已支持解析 |
+
+播放器从链接里自动识别，不用选。
+
+### 刷不了的情况
+
+| 情况 | 原因 |
+|---|---|
+| 题目要**真实录音**且平台复核音频 | 本工具提交的是分数，不带真实音频；平台不复算就成，复核就废 |
+| 老师批改的主观题 | 服务端不按 `answers[k].score` 入库 |
+| U校园 AI 版（`u.unipus.cn`） | 不是一套系统，接口不同，本工具不覆盖 |
+
+前两种在日志里表现为「成功但成绩没变」或返回 `code` 非 0。遇到就把日志发出来。
+
+### 同类项目对比（2026-12 查的）
+
+| 项目 | 星 | 做法 | 能不能刷任意课 |
+|---|---|---|---|
+| **本工具** | — | 直接提交分数，服务端不复算 | **能**，粘链接即可 |
+| `Tat-akat/AutoUtalk` | 2 | TTS 合成人声 → 推 clio 评测 → 提交真实音频 | 能，同样粘链接 |
+| `Tat-akat/Utalk-Leaner` | 2 | 同上，做成 agent 技能包 | 能 |
+| `yibiya/Unipus-UTalk-score-controller` | 1 | 浏览器脚本，拦截评分请求改分 | 只能改显示 |
+| `sharp-heiper/unipus-utalk-helper` | 1 | 浏览器扩展，覆盖 utalk2 多种题型 | 只适配本学期 |
+
+**结论**：想连"要真实录音"的题也刷，得学 AutoUtalk 那条路——用 Windows 内置语音（SAPI）合成朗读，走平台的 clio 评测接口拿真分。本工具走的是"直接写分"，快但依赖服务端不复算。
 
 ---
 
@@ -194,7 +272,10 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
-| GET | `/api/state` | 运行状态、登录信息、两门课进度 |
+| GET | `/api/state` | 运行状态、登录信息、课程进度、已登记课程 `registry` |
+| GET | `/api/courses` | 列出所有课程（内置 + 自定义） |
+| POST | `/api/course/add` | `{"url":"课时链接"}` → 解析并登记课程 |
+| POST | `/api/course/remove` | `{"key":"c1088999_xxx"}` → 删自定义课 |
 | POST | `/api/attach` | 接管 9223 上的浏览器，返回 `tabs` / `picked` / `mic` |
 | GET | `/api/pages` | 列出所有 utalk 标签页，带 `id`、`score`、登录线索 |
 | POST | `/api/pick-page` | 选中某页，body `{"id": 3}` 或 `{"index": 0}` |
@@ -202,7 +283,7 @@ Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
 | GET | `/api/mic` | 麦克风权限：`granted` / `denied` / `prompt` |
 | POST | `/api/mic/grant` | 给 unipus 四个域名授权麦克风 |
 | POST | `/api/open-login` | 打开登录页，异步等用户登 |
-| POST | `/api/run` | 开始刷课 |
+| POST | `/api/run` | 开始刷课，body `{"courses":["286","c1088999_xxx"]}` |
 | POST | `/api/stop` | 停止 |
 | POST | `/api/detach` | 断开接管，不关你的浏览器 |
 | POST | `/api/reset` | 清状态重新登录 |
@@ -304,8 +385,26 @@ npm start
 
 网页可以关，任务不会停。但**启动服务的黑窗口不能关**。
 
-**Q：刷完为什么不是 100 分**
+**Q：我要刷的课不在列表里**
 
+面板「加一门课」粘一条课时链接就能加。链接必须从播放器里复制，带 `cid` 和 `course-v1`。
+
+加完存进 `courses.json`，重启还在。点卡片右上角 `×` 删掉。
+
+**Q：加进去了但取树失败**
+
+三种可能：
+
+```
+1. 链接里的入口节点不对 —— 换一个课时重新复制
+2. 这门课用的是另一个播放器 —— 链接里 _utalk2_default / _pc_default 会自动识别，
+   但页面结构可能不同，目前以 _utalk_default 实测最稳
+3. 账号没选这门课 —— 先用浏览器能正常打开那门课，再来加
+```
+
+日志会打「节点数 N（异常，重试）」，三次都异常就取树失败。
+
+**Q：刷完为什么不是 100 分**
 课程总评 = 平时成绩 20 + 能力成绩 80。
 
 ```
@@ -340,6 +439,7 @@ utalk-github/
 ├── cli/                命令行版（无界面环境用）
 │   ├── utalk.mjs
 │   └── check.mjs
+├── courses.json        你自己加的课程（运行时生成，不入库）
 ├── DEPLOY.md           部署说明（README 里的指令也可单独看这份）
 └── package.json
 ```
