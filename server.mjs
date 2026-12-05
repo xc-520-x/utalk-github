@@ -128,6 +128,101 @@ async function attachUsable() {
   return r;
 }
 
+/* ============================================================
+ * 标签页选择
+ * 登录经常发生在新开的标签页里，只认「第一个 unipus 页面」
+ * 会一直选中旧的登录页 / 选学校页，导致识别不到登录态
+ * ========================================================== */
+
+const PROBE_EMPTY = { name: "", jwtLen: 0, hasLoginForm: false, hasSchool: false, hasCourse: false, bodyLen: 0 };
+
+/* 给每个 Page 分配一个稳定 id。
+   ctx.pages() 的数组顺序不保证稳定，用下标选页会选错。 */
+const pageIds = new WeakMap();
+let pageSeq = 0;
+function pid(p) {
+  if (!pageIds.has(p)) pageIds.set(p, ++pageSeq);
+  return pageIds.get(p);
+}
+
+/** 读单个页面的登录线索；页面正在跳转就返回空，不抛错 */
+async function probePage(p) {
+  try {
+    if (!p || p.isClosed()) return { ...PROBE_EMPTY };
+    await p.waitForLoadState("domcontentloaded", { timeout: 3000 }).catch(() => {});
+    return await p.evaluate(() => {
+      const t = (document.body.innerText || "").replace(/\s+/g, " ");
+      return {
+        name: (t.match(/欢迎，(\S+)/) || [])[1] || "",
+        jwtLen: (localStorage.jwtToke || "").length,
+        hasLoginForm: !!document.querySelector('input[name="username"]'),
+        hasSchool: /选择学校|学校暂未支持/.test(t),
+        hasCourse: /我的课程|课程列表|单元|课时|学习进度/.test(t),
+        bodyLen: t.length,
+      };
+    });
+  } catch (e) {
+    return { ...PROBE_EMPTY };
+  }
+}
+
+/** 给一个标签页打「已是登录态」的分，分数越高越可能是用户在用的那个 */
+function scorePage(url, probe) {
+  const u = String(url || "");
+  const x = probe || PROBE_EMPTY;
+  let s = 10;                                        // 是 unipus 域，基础分
+  if (/\/page\/homePage\.html/.test(u)) s -= 6;      // 门户页，最容易被丢回登录
+  if (/sso|login|logout=true/i.test(u)) s -= 12;     // 明确是登录/登出
+  if (/ucontent\.unipus\.cn/.test(u)) s += 6;        // 课程内容站
+  if (x.jwtLen > 0) s += 30;                         // 有会话令牌，最强信号
+  if (x.hasCourse) s += 8;                           // 页面出现课程字样
+  if (x.hasLoginForm) s -= 20;                       // 还停在登录表单
+  if (x.hasSchool) s -= 10;                          // 卡在学校验证
+  return s;
+}
+
+/** 列出所有 utalk 标签页，带索引、标题、登录线索和分数 */
+async function listPages() {
+  if (!ctx) return [];
+  let all = [];
+  try { all = ctx.pages(); } catch (e) { return []; }
+
+  const out = [];
+  for (let i = 0; i < all.length; i++) {
+    const p = all[i];
+    let url = "";
+    try { url = p.url(); } catch (e) { continue; }
+    if (!/unipus\.cn/.test(url)) continue;
+
+    let title = "";
+    try { title = await p.title(); } catch (e) {}
+    const probe = await probePage(p);
+    out.push({ id: pid(p), index: i, url, title, ...probe, score: scorePage(url, probe) });
+  }
+  return out;
+}
+
+/** 从所有标签页里挑最像「已登录」的那一个，并设为当前页 */
+async function pickBestPage() {
+  const list = await listPages();
+  if (!list.length) return null;
+  list.sort((a, b) => b.score - a.score);
+  const best = list[0];
+  let all = [];
+  try { all = ctx.pages(); } catch (e) { return null; }
+  const target = all.find((p) => pid(p) === best.id);
+  if (!target) return null;
+  page = target;
+  return best;
+}
+
+/** 按稳定 id 找页面 */
+function pageById(id) {
+  let all = [];
+  try { all = ctx ? ctx.pages() : []; } catch (e) { return null; }
+  return all.find((p) => pid(p) === Number(id)) || null;
+}
+
 async function ensureBrowser() {
   if (ctx) {
     try { await ctx.pages(); return ctx; } catch (e) { ctx = null; page = null; }
@@ -139,10 +234,8 @@ async function ensureBrowser() {
     ctx = att.context;
     attached = true;
     page = ctx.pages()[0] || (await ctx.newPage());
-    const utalkPage = ctx.pages().find((p) => {
-      try { return /unipus\.cn/.test(p.url()); } catch (e) { return false; }
-    });
-    if (utalkPage) page = utalkPage;
+    const best = await pickBestPage();
+    if (best) say(`选中标签页：${best.title || best.url.slice(0, 60)}`, "ok");
     say(`已接管你打开的浏览器（${att.version || "CDP"}）`, "ok");
     broadcast({ type: "attached", port: CDP_PORT, browser: att.version || "" });
     return ctx;
@@ -164,14 +257,26 @@ async function ensureBrowser() {
 
 async function readName() {
   if (!page) return "";
-  try {
-    if (page.isClosed()) return "";
-    return await page
-      .evaluate(() => (document.body.innerText.match(/欢迎，(\S+)/) || [])[1] || "")
-      .catch(() => "");
-  } catch (e) {
-    return "";
+
+  // 1) 先看当前页
+  const cur = await probePage(page);
+  if (cur.name) return cur.name;
+  if (cur.jwtLen > 0 && !cur.hasLoginForm) return "已登录";
+
+  // 2) 当前页没线索 → 扫其它标签页（用户可能在新标签页里登录成功）
+  let all = [];
+  try { all = ctx ? ctx.pages() : []; } catch (e) { all = []; }
+  for (const p of all) {
+    if (p === page) continue;
+    let u = "";
+    try { u = p.url(); } catch (e) { continue; }
+    if (!/unipus\.cn/.test(u)) continue;
+
+    const r = await probePage(p);
+    if (r.name) { page = p; return r.name; }
+    if (r.jwtLen > 0 && !r.hasLoginForm) { page = p; return "已登录"; }
   }
+  return "";
 }
 
 /* ============================================================
@@ -758,10 +863,10 @@ app.post("/api/attach", async (req, res) => {
   ctx = r.context;
   attached = true;
   page = ctx.pages()[0] || (await ctx.newPage());
-  const utalkPage = ctx.pages().find((p) => {
-    try { return /unipus\.cn/.test(p.url()); } catch (e) { return false; }
-  });
-  if (utalkPage) page = utalkPage;
+
+  // 挑最像「已登录」的那个标签页，而不是第一个 unipus 页面
+  const best = await pickBestPage();
+  const tabs = await listPages();
 
   res.json({
     ok: true,
@@ -770,21 +875,90 @@ app.post("/api/attach", async (req, res) => {
     pages: r.pageCount,
     hasUnipus: r.hasUnipus,
     urls: r.urls.slice(0, 10),
-    hint: r.hasUnipus ? "已找到 utalk 页面" : "浏览器里还没有 utalk 页面，去开一个然后点登录",
+    tabs,
+    picked: best || null,
+    hint: best
+      ? `已选中：${best.title || best.url.slice(0, 50)}`
+      : r.hasUnipus
+        ? "找到 utalk 页面"
+        : "浏览器里还没有 utalk 页面，去开一个然后点登录",
   });
+});
+
+/** 列出所有 utalk 标签页，供面板显示/选择 */
+app.get("/api/pages", async (req, res) => {
+  if (!attached || !ctx) {
+    return res.json({ ok: false, error: "还没有接管浏览器", tabs: [] });
+  }
+  try {
+    const tabs = await listPages();
+    let cur = null;
+    let currentId = null;
+    if (pageAlive()) {
+      try { cur = page.url(); } catch (e) {}
+      try { currentId = pid(page); } catch (e) {}
+    }
+    res.json({ ok: true, tabs, current: cur, currentId, count: tabs.length });
+  } catch (e) {
+    res.json({ ok: false, error: String(e && e.message).slice(0, 120), tabs: [] });
+  }
+});
+
+/** 手动选中某个标签页（按 listPages 返回的 index） */
+app.post("/api/pick-page", async (req, res) => {
+  if (!attached || !ctx) {
+    return res.json({ ok: false, error: "还没有接管浏览器" });
+  }
+
+  const body = req.body || {};
+  let p = null;
+
+  // 优先用稳定 id；没有就退回 index
+  if (body.id !== undefined && body.id !== null) {
+    p = pageById(body.id);
+    if (!p) return res.json({ ok: false, error: `找不到 id=${body.id} 的标签页（可能已关闭，刷新列表）` });
+  } else {
+    const idx = Number(body.index);
+    if (!Number.isInteger(idx) || idx < 0) {
+      return res.json({ ok: false, error: "需要 id 或 index" });
+    }
+    let all = [];
+    try { all = ctx.pages(); } catch (e) { return res.json({ ok: false, error: "拿不到标签页" }); }
+    p = all[idx];
+    if (!p) return res.json({ ok: false, error: `没有第 ${idx} 个标签页（刷新列表）` });
+  }
+
+  let url = "";
+  try { url = p.url(); } catch (e) {}
+  if (!/unipus\.cn/.test(url)) {
+    return res.json({ ok: false, error: "选中的不是 utalk 标签页：" + url.slice(0, 60) });
+  }
+
+  page = p;
+  const probe = await probePage(p);
+  say(`已切换到标签页：${url.slice(0, 60)}`, "ok");
+  res.json({ ok: true, id: pid(p), url, ...probe });
 });
 
 /** 纯检测：读当前页面状态，不做任何导航 */
 async function checkCurrent() {
+  if (!ctx) {
+    return { ok: false, state: "noctx", error: "还没有接管浏览器，先点「接管已开的浏览器」" };
+  }
+
+  // 当前页可能被关掉，或被用户切到别的标签页 → 重新挑一次
   if (!pageAlive()) {
-    return { ok: false, error: "没有可用的页面，先点「接管已开的浏览器」" };
+    const best = await pickBestPage();
+    if (!best) {
+      return { ok: false, state: "nopage", error: "浏览器里没有 utalk 标签页，先在里面打开 utalk" };
+    }
   }
 
   // 页面可能正在跳转（utalk 首页 → SSO），等它稳定再读
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       await page.waitForLoadState("domcontentloaded", { timeout: 8000 }).catch(() => {});
-      await page.waitForTimeout(attempt === 1 ? 1500 : 2500);
+      await page.waitForTimeout(attempt === 1 ? 1200 : 2500);
 
       const info = await page.evaluate(() => {
         const t = (document.body.innerText || "").replace(/\s+/g, " ");
@@ -794,24 +968,33 @@ async function checkCurrent() {
           name: (t.match(/欢迎，(\S+)/) || [])[1] || "",
           jwtLen: (localStorage.jwtToke || "").length,
           hasLoginForm: !!document.querySelector('input[name="username"]'),
+          hasSchool: /选择学校|学校暂未支持/.test(t),
+          hasCourse: /我的课程|课程列表|单元|课时|学习进度/.test(t),
           needLogin: /密码登录|验证码登录|账号登录/.test(t) && !/欢迎，/.test(t),
           bodyLen: t.length,
         };
       });
 
-      const loggedIn = !!info.name || (!info.needLogin && info.jwtLen > 0 && !info.hasLoginForm);
+      const u = String(info.url || "");
+      const inLoginUrl = /sso|login/i.test(u);
 
-      return {
-        ok: true,
-        ...info,
-        attempt,
-        loggedIn,
-        hint: loggedIn
+      let state = "unknown";
+      if (info.hasSchool) state = "school";
+      else if (info.hasLoginForm || info.needLogin || inLoginUrl) state = "login";
+      else if (info.name || info.jwtLen > 0 || info.hasCourse) state = "ok";
+
+      const loggedIn = state === "ok";
+
+      const hint =
+        state === "ok"
           ? `已登录：${info.name || "（读不到用户名，但有会话）"}`
-          : info.hasLoginForm
-            ? "当前是登录页，请在浏览器里完成登录"
-            : "没检测到登录态，去浏览器里登录一次 utalk",
-      };
+          : state === "school"
+            ? "卡在「选择学校」这步。换官方入口重新登录，或确认这所学校在统一登录里可用"
+            : state === "login"
+              ? "当前是登录页，请在浏览器里完成登录"
+              : "识别不到登录态。可能选错了标签页，用下面的标签页列表选已登录的那一个";
+
+      return { ok: true, state, ...info, attempt, loggedIn, hint };
     } catch (e) {
       const msg = String(e && e.message);
       // 页面正在跳转 → 等一下重试
@@ -819,11 +1002,11 @@ async function checkCurrent() {
         await new Promise((r) => setTimeout(r, 3000));
         continue;
       }
-      return { ok: false, error: "读取页面失败（重试 " + attempt + " 次）：" + msg.slice(0, 80) };
+      return { ok: false, state: "error", error: "读取页面失败（重试 " + attempt + " 次）：" + msg.slice(0, 80) };
     }
   }
 
-  return { ok: false, error: "页面一直在跳转，读不到状态。等浏览器加载完再点「重新检测登录状态」" };
+  return { ok: false, state: "error", error: "页面一直在跳转，读不到状态。等浏览器加载完再点「重新检测登录状态」" };
 }
 
 /** 纯检测接口：不导航、不开窗口 */

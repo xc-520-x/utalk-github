@@ -247,6 +247,14 @@
           <button class="btn ghost" id="btn-reset" style="display:none">重新登录</button>
         </div>
 
+        <div id="tabs-box" hidden style="margin-bottom:14px">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+            <span style="font-size:12px;color:#8a99ad">utalk 标签页（点一下切换检测目标）</span>
+            <button class="btn ghost" id="btn-tabs" style="padding:2px 9px;font-size:11px">刷新列表</button>
+          </div>
+          <div id="tabs-list" style="display:flex;flex-direction:column;gap:6px"></div>
+        </div>
+
         <div class="note" style="margin-bottom:14px">
           推荐流程：先双击 <b>启动Edge.bat</b> 打开浏览器 → 在里面登录一次 utalk → 回来点「接管已开的浏览器」。
           之后每次刷课都不会再弹新窗口，也不用重新登录。
@@ -635,7 +643,8 @@ $('btn-attach').onclick = async () => {
       addLog('浏览器里还没有 utalk 页面，正在打开…', 'warn');
     }
 
-    // 接管后立即检测登录态
+    // 接管后先渲染标签页列表，再检测登录态
+    renderTabs(r.tabs, r.picked);
     setLine($('login-status'), '已接管浏览器，正在检测登录状态…', 'warn');
     await checkLoginAfterAttach();
   } catch (e) {
@@ -645,6 +654,95 @@ $('btn-attach').onclick = async () => {
     $('btn-attach').textContent = '接管已开的浏览器';
   }
 };
+
+/* ---------- 标签页列表 ---------- */
+function tabState(t) {
+  if (t.hasSchool) return '卡在学校';
+  if (t.hasLoginForm) return '登录页';
+  if (t.jwtLen > 0 || t.hasCourse) return '已登录';
+  return '未确认';
+}
+
+function renderTabs(tabs, picked) {
+  const box = $('tabs-box');
+  const list = $('tabs-list');
+  if (!box || !list) return;
+
+  const arr = Array.isArray(tabs) ? tabs : [];
+  list.innerHTML = '';
+
+  if (!arr.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+
+  arr.forEach((t) => {
+    const on = picked && (picked.id === t.id || picked.index === t.index);
+    const st = tabState(t);
+    const color = st === '已登录' ? '#3ddc84' : st === '登录页' ? '#ffb020' : '#8a99ad';
+
+    const row = document.createElement('div');
+    row.style.cssText =
+      'display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;cursor:pointer;' +
+      'font-size:12px;line-height:1.4;border:1px solid ' + (on ? '#2f6fed' : '#1d2533') + ';' +
+      'background:' + (on ? 'rgba(47,111,237,.12)' : '#0f141c');
+
+    const badge = document.createElement('span');
+    badge.style.cssText = 'color:' + color + ';min-width:72px;font-weight:600';
+    badge.textContent = st;
+
+    const name = document.createElement('span');
+    name.style.cssText = 'flex:1;color:#c3cedd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    name.textContent = (t.title || '').trim() || t.url;
+
+    row.appendChild(badge);
+    row.appendChild(name);
+
+    row.onclick = async () => {
+      try {
+        const r = await fetch('/api/pick-page', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: t.id, index: t.index }),
+        }).then((x) => x.json());
+
+        if (!r.ok) {
+          addLog('切换失败：' + r.error, 'err');
+          await refreshTabs();
+          return;
+        }
+        addLog('已切换到：' + String(r.url || '').slice(0, 60), 'ok');
+        await refreshTabs();
+        await checkLoginAfterAttach();
+      } catch (e) {
+        addLog('切换失败：' + e.message, 'err');
+      }
+    };
+
+    list.appendChild(row);
+  });
+}
+
+async function refreshTabs() {
+  try {
+    const r = await fetch('/api/pages').then((x) => x.json());
+    if (!r.ok) return;
+    const cur = r.currentId;
+    const picked = (r.tabs || []).find((t) => t.id === cur) || null;
+    renderTabs(r.tabs, picked);
+  } catch (e) {}
+}
+
+if ($('btn-tabs')) {
+  $('btn-tabs').onclick = async () => {
+    $('btn-tabs').disabled = true;
+    $('btn-tabs').textContent = '刷新中…';
+    await refreshTabs();
+    $('btn-tabs').disabled = false;
+    $('btn-tabs').textContent = '刷新列表';
+  };
+}
 
 async function checkLoginAfterAttach() {
   try {
@@ -657,14 +755,15 @@ async function checkLoginAfterAttach() {
 
     if (r.loggedIn) {
       addLog(`已登录：${r.name || '有会话'}`, 'ok');
-      unlock(r.name || '已登录');
+      unlock(r.name || '有会话');
     } else {
       setLine($('login-status'), r.hint, 'warn');
       addLog(r.hint, 'warn');
       setTop('待登录', '');
       $('login-hint').hidden = false;
       $('login-hint').innerHTML =
-        '浏览器已接管，但还没登录。<br>请在那个浏览器窗口里登录 utalk（验证码登录即可），<br>登完回来点「重新检测登录状态」。';
+        '没识别到登录态。<br>先用下面的「刷新列表」，点中<b>已经登录成功的那一个标签页</b>，<br>再点「重新检测登录状态」。';
+      await refreshTabs();
     }
   } catch (e) {
     setLine($('login-status'), '检测失败：' + e.message, 'err');
