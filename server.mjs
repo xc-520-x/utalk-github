@@ -841,7 +841,8 @@ async function runCourse(key, gap, maxMin, rate) {
   say(`待做 ${need.length} 页`);
   broadcast({ type: "course-scan", course: key, total: tree.length, need: need.length });
 
-  if (!need.length) { say("无需处理", "ok"); return { ok: 0, fail: 0 }; }
+  // 不要在这里 return —— 不然计分页都做完时，不计分页永远打不上点
+  if (!need.length) say("计分页已全部完成，跳过提交，直接处理不计分页", "ok");
 
   const pool = await loadPool();
   say(`音频引用池 ${pool.length} 条`);
