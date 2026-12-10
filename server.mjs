@@ -620,7 +620,8 @@ async function scanState(leaves, courseId) {
 }
 
 async function loadPool() {
-  return await evalPage(() => {
+  // evalPage 页面读取失败会返回 null，这里必须兜成空数组
+  const r = await evalPage(() => {
     const list = [];
     const seen = new Set();
 
@@ -673,6 +674,8 @@ async function loadPool() {
 
     return list;
   });
+
+  return Array.isArray(r) ? r : [];
 }
 
 async function submitOne(courseId, leaf, nq, rec, rate) {
@@ -1303,11 +1306,25 @@ app.post("/api/course/remove", (req, res) => {
 
 /** 试着接管已开的 Edge（不弹新窗口） */
 app.post("/api/attach", async (req, res) => {
+  // 面板自己 launchPersistentContext 开的窗口没有调试端口，接管必然失败。
+  // 这种情况本来就不需要接管，直接说明白。
+  if (ctxAlive() && !attached) {
+    return res.json({
+      ok: true,
+      already: true,
+      attached: false,
+      hint: "当前浏览器是面板自己启动的，没有调试端口，不用接管。直接点「开始刷课」就行。",
+    });
+  }
+
   const r = await tryAttach();
 
   if (!r.ok) {
+    const ownBrowser = ctxAlive() && !attached;
     const tip = {
-      "connect-failed": `端口 ${CDP_PORT} 上没有可连接的浏览器。先双击「启动Edge.bat」打开浏览器。`,
+      "connect-failed": ownBrowser
+        ? "当前浏览器是面板自己开的，不用接管，直接点「开始刷课」。"
+        : `端口 ${CDP_PORT} 上没有可连接的浏览器。先双击「启动Edge.bat」打开浏览器。`,
       "not-browser": `端口 ${CDP_PORT} 被别的程序占用了（不是浏览器）。改个端口：在「启动Edge.bat」里把 9222 改成 9223，然后设环境变量 CDP_PORT=9223 再启动服务。`,
       "headless": `端口 ${CDP_PORT} 上是无头浏览器（HeadlessChrome），不是你正在用的窗口，接管没用。请双击「启动Edge.bat」开一个正常窗口。`,
       "no-context": "连上了但拿不到窗口，重启浏览器试试",

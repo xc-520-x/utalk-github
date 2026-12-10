@@ -731,6 +731,14 @@ $('btn-attach').onclick = async () => {
       return;
     }
 
+    // 面板自己开的浏览器没有调试端口，本来就不需要接管
+    if (r.already) {
+      addLog(r.hint, 'ok');
+      setLine($('login-status'), r.hint, 'ok');
+      await checkLoginAfterAttach();
+      return;
+    }
+
     addLog(`已接管：${r.browser || 'CDP'}，${r.pages} 个标签页`, 'ok');
     if (r.hasUnipus) {
       addLog('找到 utalk 页面', 'ok');
