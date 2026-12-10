@@ -45,3 +45,6 @@ now-*.mjs
 
 # 用户自己加的课程（运行时生成）
 courses.json
+
+# 临时辅助脚本
+wait-and-run.ps1
