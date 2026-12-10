@@ -975,7 +975,7 @@ async function runner(courses, gap, maxMin, rate) {
     // 回读总成绩
     await go("https://utalk.unipus.cn/page/homePage.html").catch(() => {});
     await sleep(9000);
-    const final = await evalPage(async () => {
+    let final = await evalPage(async () => {
       const out = {};
       for (const id of Object.keys(COURSES)) {
         const co = COURSES[id];
@@ -992,7 +992,13 @@ async function runner(courses, gap, maxMin, rate) {
         } catch (e) { out[id] = null; }
       }
       return out;
-    }).catch(() => ({}));
+    });
+
+    // evalPage 读不到会返回 null，不兜会炸 Object.entries(null)
+    if (!final || typeof final !== "object") {
+      final = {};
+      say("总成绩回读失败（页面可能正在跳转），以进度接口为准", "warn");
+    }
 
     say("\n=== 全部结束 ===", "ok");
     for (const [k, v] of Object.entries(final)) {
@@ -1218,7 +1224,7 @@ app.post("/api/mark-test", async (req, res) => {
     code: r.code == null ? null : r.code,
     status: r.status || null,
     raw: r.text || "",
-    pageHost: await evalPage(() => location.hostname).catch(() => ""),
+    pageHost: (await evalPage(() => location.hostname)) || "",
   });
 });
 
