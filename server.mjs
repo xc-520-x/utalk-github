@@ -790,6 +790,32 @@ async function markPure(courseId, leaf) {
   }).catch(() => ({ ok: false, text: "eval error" }));
 }
 
+/**
+ * 等 courseSummary[leaf] 出现就返回题数。
+ * 比固定 sleep(10000) 快，而且题数一定读对——读不对时发出去的 answers 长度会错，
+ * 平台会回 600002，那种 600002 不是限流。
+ * 返回 -1 表示超时没读到。
+ */
+async function waitForQuestions(leaf, maxMs = 12000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < maxMs) {
+    const n = await evalPage((lf) => {
+      try {
+        const s = window.withReduxStore((x) => (x.getState ? x.getState() : x))();
+        const cs = s.courseSummary && s.courseSummary[lf];
+        if (!cs) return -1;                        // 课程摘要还没加载
+        return (cs.questionsList || []).length;    // 0 也是有效值
+      } catch (e) {
+        return -1;
+      }
+    }, leaf).catch(() => -1);
+
+    if (typeof n === "number" && n >= 0) return n;
+    await sleep(400);
+  }
+  return -1;
+}
+
 async function runCourse(key, gap, maxMin, rate) {
   const co = COURSES[key];
   if (!co) return { ok: 0, fail: 0 };
@@ -841,18 +867,30 @@ async function runCourse(key, gap, maxMin, rate) {
     await page
       .goto(`https://ucontent.unipus.cn/${co.player || "_utalk_default"}/pc.html?cid=${co.cid || CID}#/${co.id}/courseware/${p}/p_1`, { waitUntil: "commit" })
       .catch(() => {});
-    await sleep(10000);
 
-    const qLen = await evalPage((lf) => {
-      try {
-        const s = window.withReduxStore((x) => (x.getState ? x.getState() : x))();
-        const cs = s.courseSummary && s.courseSummary[lf];
-        return cs ? (cs.questionsList || []).length : 0;
-      } catch (e) { return 0; }
-    }, t.leaf).catch(() => 0);
+    // 等课程摘要加载完就继续，不固定等 10 秒
+    const tLoad = Date.now();
+    const qLen = await waitForQuestions(t.leaf, 12000);
+    const loadMs = Date.now() - tLoad;
+
+    if (qLen < 0) {
+      fail++;
+      say(`  [${i + 1}/${need.length}] ${t.leaf} ${baseMap[t.leaf]} 读不到题数（${Math.round(loadMs / 1000)}s），跳过`, "warn");
+      broadcast({ type: "progress", course: key, done: i + 1, total: need.length, ok, fail });
+      await sleep(Math.max(3000, gap / 4));
+      continue;
+    }
+
+    if (qLen === 0) {
+      fail++;
+      say(`  [${i + 1}/${need.length}] ${t.leaf} ${baseMap[t.leaf]} 题数为 0，跳过（下轮再试）`, "warn");
+      broadcast({ type: "progress", course: key, done: i + 1, total: need.length, ok, fail });
+      await sleep(Math.max(3000, gap / 4));
+      continue;
+    }
 
     const rec = pool.length ? pool[i % pool.length] : {};
-    const r = await submitOne(co.id, t.leaf, qLen || 1, rec, rate);
+    const r = await submitOne(co.id, t.leaf, qLen, rec, rate);
 
     if (r.ok) {
       ok++;
@@ -899,7 +937,7 @@ async function runCourse(key, gap, maxMin, rate) {
       await page
         .goto(`https://ucontent.unipus.cn/${co.player || "_utalk_default"}/pc.html?cid=${co.cid || CID}#/${co.id}/courseware/${p}/p_1`, { waitUntil: "commit" })
         .catch(() => {});
-      await sleep(6000);
+      await sleep(3500);
 
       const r = await markPure(co.id, t.leaf);
       if (r.ok) {
@@ -918,7 +956,7 @@ async function runCourse(key, gap, maxMin, rate) {
       }
 
       broadcast({ type: "progress", course: key, done: i + 1, total: pure.length, ok: pOk, fail: pFail });
-      await sleep(2000);
+      await sleep(1200);
     }
     say(`不计分页：成功 ${pOk} / 失败 ${pFail}`, pOk === pure.length ? "ok" : "warn");
   }
@@ -1202,8 +1240,12 @@ app.post("/api/run", async (req, res) => {
     say("麦克风还没授权，已尝试自动授权。若仍报「没有权限」，去浏览器里允许一次。", "warn");
   }
 
-  res.json({ ok: true, mic: micNow.state || "unknown" });
-  runner(list, Math.max(30000, Number(gap) || 60000), Number(maxMin) || 240, Number(rate) || 0.95);
+  // 间隔下限从 30 秒降到 12 秒：愿意冒险就用，遇到 600002 会自动停
+  const gapMs = Math.max(12000, Number(gap) || 60000);
+  if (gapMs < 30000) say(`间隔 ${Math.round(gapMs / 1000)} 秒（激进档）：一旦出现限流会自动停，已完成的页不会丢`, "warn");
+
+  res.json({ ok: true, mic: micNow.state || "unknown", gap: gapMs });
+  runner(list, gapMs, Number(maxMin) || 240, Number(rate) || 0.95);
 });
 
 app.post("/api/stop", (req, res) => {
