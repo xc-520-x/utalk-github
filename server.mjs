@@ -1038,7 +1038,7 @@ app.get("/api/state", (req, res) => {
     custom: !!co.custom,
     builtin: !co.custom,
   }));
-  res.json({ running, profile, courses: courseState, registry: list });
+  res.json({ running, attached: !!attached, profile, courses: courseState, registry: list });
 });
 
 /**
@@ -1226,6 +1226,66 @@ app.post("/api/mark-test", async (req, res) => {
     status: r.status || null,
     raw: r.text || "",
     pageHost: (await evalPage(() => location.hostname)) || "",
+  });
+});
+
+/** 一键就绪：能接管就接管、能认登录就认、认不到就把登录页推到前面 */
+app.post("/api/auto", async (req, res) => {
+  const step = [];
+
+  // 1) 还没浏览器就接管；面板自己开的也算可用
+  if (!ctxAlive()) {
+    const r = await tryAttach();
+    if (r.ok) {
+      ctx = r.context;
+      attached = true;
+      page = ctx.pages()[0] || (await ctx.newPage());
+      const best = await pickBestPage();
+      step.push(best ? "已接管：" + (best.title || best.url.slice(0, 40)) : "已接管浏览器");
+      await grantMic().catch(() => {});
+    } else {
+      step.push("没有可接管的浏览器");
+    }
+  } else {
+    step.push(attached ? "浏览器已接管" : "面板自己开的浏览器");
+  }
+
+  if (!ctxAlive()) {
+    return res.json({ ok: false, attached: false, loggedIn: false, steps: step, hint: "先双击 启动Edge.bat，或点「用验证码登录」" });
+  }
+
+  // 2) 检测登录
+  const c = await checkCurrent();
+  if (c.ok && c.loggedIn) {
+    profile = { name: c.name || "已登录", ok: true };
+    step.push("已登录：" + profile.name);
+    return res.json({ ok: true, attached: attached, loggedIn: true, name: profile.name, steps: step });
+  }
+
+  step.push("未登录（" + (c.state || "unknown") + "）");
+
+  // 3) 把登录页推到前面，再检测一次
+  try { await page.bringToFront(); } catch (e) {}
+  await go("https://utalk.unipus.cn/page/homePage.html").catch(() => {});
+  await sleep(6000);
+
+  const c2 = await checkCurrent();
+  if (c2.ok && c2.loggedIn) {
+    profile = { name: c2.name || "已登录", ok: true };
+    step.push("已登录：" + profile.name);
+    return res.json({ ok: true, attached, loggedIn: true, name: profile.name, steps: step });
+  }
+
+  // 完整登录流程可能等 5 分钟，不能 await，扔后台
+  doOpenLogin().catch(() => {});
+  step.push("已跳到登录页，后台在等你登");
+
+  res.json({
+    ok: false,
+    attached,
+    loggedIn: false,
+    steps: step,
+    hint: "浏览器窗口已经跳到登录页，在里面输手机号+验证码。登完这里会自动亮，不用点任何按钮。",
   });
 });
 

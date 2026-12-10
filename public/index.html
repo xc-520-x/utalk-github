@@ -240,7 +240,8 @@
         <div class="note" id="login-hint" hidden></div>
 
         <div class="btn-row" style="margin-bottom:14px">
-          <button class="btn" id="btn-attach">接管已开的浏览器</button>
+          <button class="btn" id="btn-auto">一键就绪</button>
+          <button class="btn ghost" id="btn-attach">接管已开的浏览器</button>
           <button class="btn ghost" id="btn-open">用验证码登录</button>
           <button class="btn ghost" id="btn-pause" disabled title="先点「用验证码登录」，浏览器弹出后才能暂停">暂停（关浏览器）</button>
           <button class="btn" id="btn-resume" style="display:none">继续（重新打开）</button>
@@ -352,6 +353,13 @@
             <label>目标分数（0.95 = 95 分）</label>
             <input type="number" id="rate" value="0.95" min="0.5" max="1" step="0.01">
             <div class="sub">建议 0.90–0.98</div>
+          </div>
+          <div class="field" style="grid-column:1/-1">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" id="autostart" style="width:auto;margin:0">
+              登录成功后自动开始刷课
+            </label>
+            <div class="sub">勾上之后：点桌面图标 → 输验证码 → 自动开刷，不用点任何按钮</div>
           </div>
         </div>
       </div>
@@ -1063,10 +1071,78 @@ $('btn-clear').onclick = () => {
 /* ---------- 启动 ---------- */
 connect();
 loadCourses();
-fetch('/api/state').then(r => r.json()).then(s => {
-  if (s && s.profile && s.profile.ok) unlock(s.profile.name);
-  if (s && s.running) { setTop('运行中', 'busy'); $('btn-run').disabled = true; $('btn-stop').style.display = 'inline-block'; }
-}).catch(() => {});
+
+/** 一键就绪：接管浏览器 → 认登录 → 没登录就把登录页推出来 */
+async function autoReady(manual) {
+  if (manual) addLog('正在自动就绪…', 'sys');
+  try {
+    const r = await fetch('/api/auto', { method: 'POST' }).then((x) => x.json());
+    (r.steps || []).forEach((s) => addLog(s, 'sys'));
+    if (r.loggedIn) {
+      unlock(r.name || '已登录');
+      setTop(r.name || '已登录', 'on');
+    } else {
+      setLine($('login-status'), r.hint || '还没登录', 'warn');
+      if (r.hint) {
+        $('login-hint').hidden = false;
+        $('login-hint').textContent = r.hint;
+      }
+      setTop('待登录', '');
+    }
+    checkMic();
+    return r;
+  } catch (e) {
+    addLog('自动就绪失败：' + e.message, 'warn');
+    return null;
+  }
+}
+
+(async () => {
+  await loadCourses();
+
+  const cb = $('autostart');
+  const autoOn = localStorage.getItem('utalk.autostart') !== '0';   // 默认开
+  if (cb) cb.checked = autoOn;
+
+  const r = await autoReady(false);
+
+  const s = await fetch('/api/state').then((x) => x.json()).catch(() => null);
+  if (s && s.running) {
+    setTop('运行中', 'busy');
+    $('btn-run').disabled = true;
+    $('btn-stop').style.display = 'inline-block';
+    return;
+  }
+
+  // 登录成功就自动开刷，省掉最后一下点击
+  if (autoOn && r && r.loggedIn) {
+    const picked = pickedCourses();
+    if (picked.length) {
+      addLog('自动开始刷课（设置里勾了「登录成功后自动开始」）', 'ok');
+      setTimeout(() => { try { $('btn-run').click(); } catch (e) {} }, 1500);
+    } else {
+      addLog('已登录，但没有勾选课程，去「开始刷课」页选一门', 'warn');
+    }
+  }
+})();
+
+if ($('autostart')) {
+  $('autostart').onchange = () => {
+    localStorage.setItem('utalk.autostart', $('autostart').checked ? '1' : '0');
+    addLog($('autostart').checked ? '已开启：登录后自动开始' : '已关闭：登录后不自动开始', 'sys');
+  };
+}
+
+if ($('btn-auto')) {
+  $('btn-auto').onclick = async () => {
+    const b = $('btn-auto');
+    b.disabled = true;
+    b.textContent = '就绪中…';
+    await autoReady(true);
+    b.disabled = false;
+    b.textContent = '一键就绪';
+  };
+}
 </script>
 </body>
 </html>
