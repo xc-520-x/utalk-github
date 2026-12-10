@@ -1256,9 +1256,11 @@ app.post("/api/auto", async (req, res) => {
 
   // 2) 检测登录
   const c = await checkCurrent();
+  const loginText = (n) => (n && n !== "已登录" ? "已登录：" + n : "已登录（读到会话，读不到用户名）");
+
   if (c.ok && c.loggedIn) {
     profile = { name: c.name || "已登录", ok: true };
-    step.push("已登录：" + profile.name);
+    step.push(loginText(c.name));
     return res.json({ ok: true, attached: attached, loggedIn: true, name: profile.name, steps: step });
   }
 
@@ -1272,7 +1274,7 @@ app.post("/api/auto", async (req, res) => {
   const c2 = await checkCurrent();
   if (c2.ok && c2.loggedIn) {
     profile = { name: c2.name || "已登录", ok: true };
-    step.push("已登录：" + profile.name);
+    step.push(loginText(c2.name));
     return res.json({ ok: true, attached, loggedIn: true, name: profile.name, steps: step });
   }
 

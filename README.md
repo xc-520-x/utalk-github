@@ -285,7 +285,22 @@ https://ucontent.unipus.cn/_utalk_default/pc.html?cid=1064841#/course-v1:unipus+
 
 ## 日常使用（装好之后每次开机）
 
-**双击桌面「Utalk 刷课」图标就行。**
+**第一次：跑一次「创建桌面图标」**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\创建桌面图标.ps1
+```
+
+它做两件事，都有自检输出：
+
+```
+1. 在 C:\utalk-launch 生成隐藏启动器 vbs（UTF-16 LE）
+2. 桌面生成「Utalk 刷课」快捷方式，指向 wscript.exe
+```
+
+> 为什么要 vbs：快捷方式直接指 .bat 会闪黑窗口；`wscript.exe` 是 GUI 程序，天生没有控制台。
+
+**之后每次：双击桌面「Utalk 刷课」图标就行。**
 
 它会自动做完这些：
 
@@ -540,11 +555,15 @@ utalk-github/
 ├── 安装.bat            双击一键安装（不用 Agent 时）
 ├── 启动.bat            只启动面板（装好之后用）
 ├── 启动Edge.bat        只开浏览器（面板已在跑时用）
+├── 创建桌面图标.ps1    生成桌面「Utalk 刷课」图标（跑一次即可）
+├── start.ps1           一键启动：服务 + Edge + 面板
 ├── server.mjs          后端（登录 + 刷课 + 接口）
 ├── public/index.html   面板界面
 ├── cli/                命令行版（无界面环境用）
 │   ├── utalk.mjs
 │   └── check.mjs
+├── scripts/
+│   └── check-doc-sync.mjs   文档与接口一致性自检
 ├── courses.json        你自己加的课程（运行时生成，不入库）
 ├── DEPLOY.md           部署说明（README 里的指令也可单独看这份）
 └── package.json
