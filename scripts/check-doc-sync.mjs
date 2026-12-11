@@ -100,11 +100,12 @@ flagChecks.forEach(([name, has]) => (has ? ok(name + " 带参数") : bad(name + 
 console.log("");
 console.log("检查 4：agent 提示词关键步骤");
 const promptMust = [
-  ["接管", "/api/attach"],
+  ["一键就绪", "/api/auto"],
   ["麦克风检查", "/api/mic"],
   ["麦克风授权", "/api/mic/grant"],
   ["音频池自检", "/api/pool"],
   ["打点自检", "/api/mark-test"],
+  ["关闭", "/api/shutdown"],
 ];
 promptMust.forEach(([label, route]) => {
   const inReadme = readme.includes(route);

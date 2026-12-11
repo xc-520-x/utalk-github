@@ -66,18 +66,19 @@ Start-Sleep -Seconds 6
 预期返回 200。
 如果失败，把 Get-Content .\server.err.log 的内容贴给我。
 
-【第 6 步：接管并检查麦克风】
-Invoke-RestMethod http://127.0.0.1:7788/api/attach -Method POST
-预期返回 ok=True，"mic" 字段里四个域名都是 "granted"。
+【第 6 步：一键就绪（接管 + 麦克风 + 认登录，一次搞定）】
+Invoke-RestMethod http://127.0.0.1:7788/api/auto -Method POST
 
-单独确认麦克风：
+看返回的 ok / attached / loggedIn / steps：
+- attached=false 且 hint 说没有浏览器 → 先双击 启动Edge.bat，再调一次 /api/auto
+- loggedIn=true → 已经登录，可以直接开跑
+- loggedIn=false（needLogin=true）→ 告诉我去面板填手机号+密码点「登录」，
+  不要代替我输密码
+
+麦克风由 /api/auto 一并授权。想单独确认：
 Invoke-RestMethod http://127.0.0.1:7788/api/mic
-预期返回 state 为 "granted"。
-
-如果 state 是 "denied" 或 "prompt"：
+预期 state 为 "granted"。不是的话：
 Invoke-RestMethod http://127.0.0.1:7788/api/mic/grant -Method POST
-再查一次 /api/mic 确认变成 "granted"。
-还是不行就把这两次的完整返回贴给我。
 
 【第 7 步：刷课前自检】
 登录完成后再做这两项，确认能正常跑再开全量。
@@ -98,7 +99,7 @@ ok=true 表示参数对。ok=false 时把 raw 字段原样贴给用户，不要�
 - 使用的 Edge 路径
 - 9223 端口是否通
 - 7788 面板是否通
-- 第 6 步 attach 的完整返回（含 mic 字段）
+- 第 6 步 /api/auto 的完整返回（steps 全部贴出来）
 - /api/mic 的 state 值
 - 第 7 步 /api/pool 的 count
 - 第 7 步 /api/mark-test 的 ok 和 raw
@@ -114,6 +115,8 @@ ok=true 表示参数对。ok=false 时把 raw 字段原样贴给用户，不要�
 - 日志里出现 600002 不要直接判成限流。先看有没有「600002 但题数已读出」，
   有这句说明是接口字段或账号权限问题，把原始返回贴给用户
 - 日志里出现「失败：没有权限」先查麦克风（面板「授权麦克风」），不是登录问题
+- 我要是说「关掉 / 退出」，调这个（停任务 + 关本工具的 Edge + 服务退出）：
+  Invoke-RestMethod http://127.0.0.1:7788/api/shutdown -Method POST
 ```
 
 ---
@@ -121,12 +124,17 @@ ok=true 表示参数对。ok=false 时把 raw 字段原样贴给用户，不要�
 ## 装完怎么用
 
 ```
-① 面板里填手机号 + 密码 → 点「登录」
-② 面板 http://127.0.0.1:7788 点「接管已开的浏览器」
-③ 切「开始刷课」→ 勾课程 → 点开始
+① 双击桌面「Utalk 刷课」图标
+   （第一次先跑一次 创建桌面图标.ps1）
+② 面板里填手机号 + 密码 → 点「登录」
+   勾上「记住密码」，以后就不用再填
+③ 登录成功自动开刷
 ```
 
-日常开机：`启动Edge.bat` → 启动面板 → 点接管 → 点开始。
+**就这三步。** 顶栏只有「暂停 / 继续」和「关闭」，
+账号区一个「登录」，刷课页一个「开始刷课」（跑起来变成「停止」）。
+
+所有按钮任何时候都能点。想停就点「暂停」，想退就点「关闭」。
 
 ---
 
@@ -139,7 +147,7 @@ ok=true 表示参数对。ok=false 时把 raw 字段原样贴给用户，不要�
 | 9223 连不上 | Edge 没起来 | 检查 Edge 路径，或手动双击 `启动Edge.bat` |
 | 9223 返回 HeadlessChrome | 无头模式 | 重开普通窗口 |
 | 7788 连不上 | 服务崩了 | 看 `server.err.log` |
-| `/api/attach` 报错 | 端口不一致 | 确认服务和 Edge 用的同一个端口 |
+| `/api/auto` 返回 loggedIn=false | 没登录 | 在面板里填手机号+密码点「登录」 |
 | 提示端口被占 | 有别的程序占用 | 换端口：`启动Edge.bat 9224` + `set CDP_PORT=9224` |
 
 ---
