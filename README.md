@@ -48,36 +48,33 @@ Test-Path .\node_modules\express
 两个都要返回 True。
 如果 npm install 报错或超过 5 分钟，去掉 --registry 参数再试一次，还失败就停下来告诉我。
 
-【第 4 步：启动浏览器】
-$E = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-if (-not (Test-Path $E)) { $E = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
-$U = "$env:LOCALAPPDATA\utalk-edge-profile"
-if (-not (Test-Path $U)) { New-Item -ItemType Directory $U -Force | Out-Null }
-Start-Process $E -ArgumentList "--remote-debugging-port=9223","--user-data-dir=$U","--use-fake-ui-for-media-stream","https://utalk.unipus.cn/page/homePage.html"
-Start-Sleep -Seconds 10
+【第 4 步：创建桌面图标】
+powershell -ExecutionPolicy Bypass -File .\创建桌面图标.ps1
+这一步会生成隐藏启动器 + 桌面快捷方式，把输出全部贴给我。
+预期看到：
+  vbs 是 UTF-16 LE : True
+  快捷方式存在      : True
+  指向              : C:\Windows\System32\wscript.exe
+如果报错，多半是 start.ps1 缺失或 PowerShell 执行策略被拦，把报错贴给我。
 
---use-fake-ui-for-media-stream 这个参数不能省。口语题要录音，少了它会整轮报「没有权限」。
-
-验证：
-(Invoke-WebRequest http://127.0.0.1:9223/json/version -UseBasicParsing).Content
-预期返回一段 JSON，里面有 "Browser":"Edg/..."。
-重点看 User-Agent：如果有 HeadlessChrome 字样，说明是无头模式，告诉我重新开普通窗口。
-如果这一步报错连不上 9223，把错误贴给我。
-
-【第 5 步：启动面板服务】
-注意：这一步必须用 Start-Process 后台启动，不要直接运行 npm start，那样会卡住会话。
-Start-Process cmd.exe -ArgumentList '/c',"cd /d `"$PWD`" && set CDP_PORT=9223 && node server.mjs > server.out.log 2> server.err.log" -WindowStyle Hidden
-Start-Sleep -Seconds 6
-验证：
-(Invoke-WebRequest http://127.0.0.1:7788/api/state -UseBasicParsing).StatusCode
+【第 5 步：一键启动】
+直接跑（等价于双击桌面图标）：
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+start.ps1 会自己起服务、起 Edge、打开面板，不需要你另开浏览器。
+等它返回后验证（最多等 20 秒，用这个循环）：
+for ($i=0; $i -lt 40; $i++) { try { (Invoke-WebRequest http://127.0.0.1:7788/api/state -UseBasicParsing -TimeoutSec 2).StatusCode; break } catch { Start-Sleep -Milliseconds 500 } }
 预期返回 200。
-如果失败，把 Get-Content .\server.err.log 的内容贴给我。
+如果一直连不上，把 Get-Content .\server.err.log 的内容贴给我。
+
+注意：不要自己再 Start-Process 开 Edge，也不要手拼 --remote-debugging-port，
+start.ps1 里已经处理了端口和环境变量（这台机器有 NO_PROXY/no_proxy 大小写重复的坑，
+手拼容易踩）。
 
 【第 6 步：一键就绪（接管 + 麦克风 + 认登录，一次搞定）】
 Invoke-RestMethod http://127.0.0.1:7788/api/auto -Method POST
 
 看返回的 ok / attached / loggedIn / steps：
-- attached=false 且 hint 说没有浏览器 → 先双击 启动Edge.bat，再调一次 /api/auto
+- attached=false 且 hint 说没有浏览器 → 重新跑一次 .\start.ps1，再调 /api/auto
 - loggedIn=true → 已经登录，可以直接开跑，不用再做什么
 - loggedIn=false（needLogin=true）→ 告诉我去面板填手机号+密码点「登录」。
   不要代替我输密码。
@@ -115,14 +112,15 @@ ok=true 表示参数对。ok=false 时把 raw 字段原样贴给用户，不要�
 勾上「记住密码」之后就不用再填了。登录成功会自动开刷。
 
 【注意】
-- 第 4 步和第 5 步必须用 Start-Process 后台启动，直接跑会阻塞
-- 第 4 步的 --use-fake-ui-for-media-stream 不能删，删了口语题全部失败
+- 第 5 步只跑 start.ps1，不要自己另起 Edge 或手拼 --remote-debugging-port，
+  start.ps1 已经处理了 profile、端口、麦克风参数，还有 NO_PROXY 大小写重复的坑
 - 不要修改 server.mjs 的任何代码
 - 不要代替我输入账号密码
 - 每一步验证不通过就停下，不要说"应该可以了"
 - 日志里出现 600002 不要直接判成限流。先看日志有没有「600002 但题数已读出」，
   有这句说明不是限流，是接口字段或账号权限问题，把那条原始返回贴给用户
 - 日志里出现「失败：没有权限」先查麦克风（面板「授权麦克风」），不要当登录问题处理
+- 我说「关掉 / 退出」就调 POST /api/shutdown，它会停任务、关本工具的 Edge、服务退出
 
 【附加一：想刷的课不在内置那两门里】
 内置只有 286 和 309。别的课这样加：
