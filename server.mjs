@@ -12,6 +12,7 @@ import { WebSocketServer } from "ws";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import { execFile } from "node:child_process";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 7788);
@@ -1077,7 +1078,7 @@ async function doOpenLogin() {
   broadcast({
     type: "manual",
     hint:
-      "浏览器已打开登录页。请在窗口里用「验证码登录」或其他任何方式登录。" +
+      "浏览器已打开登录页。请在窗口里完成登录。" +
       "登录成功后这里会自动继续，不用回来点任何东西。",
   });
 
@@ -1251,7 +1252,7 @@ app.post("/api/auto", async (req, res) => {
   }
 
   if (!ctxAlive()) {
-    return res.json({ ok: false, attached: false, loggedIn: false, steps: step, hint: "先双击 启动Edge.bat，或点「用验证码登录」" });
+    return res.json({ ok: false, attached: false, loggedIn: false, steps: step, hint: "先双击 启动Edge.bat 打开浏览器，再点「一键就绪」" });
   }
 
   // 2) 检测登录
@@ -1266,28 +1267,14 @@ app.post("/api/auto", async (req, res) => {
 
   step.push("未登录（" + (c.state || "unknown") + "）");
 
-  // 3) 把登录页推到前面，再检测一次
-  try { await page.bringToFront(); } catch (e) {}
-  await go("https://utalk.unipus.cn/page/homePage.html").catch(() => {});
-  await sleep(6000);
-
-  const c2 = await checkCurrent();
-  if (c2.ok && c2.loggedIn) {
-    profile = { name: c2.name || "已登录", ok: true };
-    step.push(loginText(c2.name));
-    return res.json({ ok: true, attached, loggedIn: true, name: profile.name, steps: step });
-  }
-
-  // 完整登录流程可能等 5 分钟，不能 await，扔后台
-  doOpenLogin().catch(() => {});
-  step.push("已跳到登录页，后台在等你登");
-
+  // 3) 不再跳验证码登录页。返回 needLogin，由前端用记住的账号密码登录
   res.json({
     ok: false,
     attached,
     loggedIn: false,
+    needLogin: true,
     steps: step,
-    hint: "浏览器窗口已经跳到登录页，在里面输手机号+验证码。登完这里会自动亮，不用点任何按钮。",
+    hint: "没登录。面板里有账号密码，点「登录」即可（记住密码后会自动登录）。",
   });
 });
 
@@ -1413,6 +1400,44 @@ app.post("/api/course/remove", (req, res) => {
   saveCourses();
   broadcast({ type: "courses-updated", key });
   res.json({ ok: true });
+});
+
+/** 只关「本工具那个 profile」的 Edge，不碰你平时用的浏览器窗口 */
+function killOurEdge() {
+  return new Promise((resolve) => {
+    const ps =
+      "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" -ErrorAction SilentlyContinue | " +
+      "Where-Object { $_.CommandLine -like '*utalk-edge-profile*' } | " +
+      "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }";
+    execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+      { timeout: 15000 },
+      () => resolve()
+    );
+  });
+}
+
+/** 随时关闭：停任务 → 关浏览器 → 退出服务 */
+app.post("/api/shutdown", async (req, res) => {
+  stopFlag = true;
+  running = false;
+  const wantBrowser = String((req.query && req.query.browser) || req.body && req.body.browser || "") !== "0";
+
+  say("收到关闭指令，正在退出…", "warn");
+  broadcast({ type: "shutdown" });
+  res.json({ ok: true, closeBrowser: wantBrowser });
+
+  try { await ctx?.close(); } catch (e) {}
+  if (wantBrowser) {
+    await killOurEdge().catch(() => {});
+    say("浏览器已关闭", "warn");
+  }
+
+  setTimeout(() => {
+    try { server.close(); } catch (e) {}
+    process.exit(0);
+  }, 800);
 });
 
 /** 试着接管已开的 Edge（不弹新窗口） */

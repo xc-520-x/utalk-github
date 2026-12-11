@@ -37,7 +37,7 @@ timeout /t 4 >nul
 
 echo.
 echo   === 下一步 ===
-echo   1. 在刚打开的浏览器里登录 utalk（验证码登录）
+echo   1. 刚刚打开的浏览器里登录 utalk（验证码登录）
 echo   2. 回到面板点「接管浏览器」
 echo.
 echo   如果面板提示连不上，用这个端口启动服务：

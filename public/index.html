@@ -143,6 +143,24 @@
     border-radius:7px;color:var(--txt);font-size:13px;
   }
   .field input:focus{border-color:var(--blue);background:#0f1520}
+  /* 浏览器自动填充会把输入框涂成浅色，和深色主题打架。用内阴影盖掉。 */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill{
+    -webkit-box-shadow:0 0 0 1000px #0d1119 inset !important;
+    -webkit-text-fill-color:var(--txt) !important;
+    caret-color:var(--txt);
+    transition:background-color 9999s ease-out 0s;
+  }
+  /* 勾选框别被 .field input 的 width:100% 撑开 */
+  .field input[type="checkbox"],
+  .btn-row input[type="checkbox"]{
+    width:auto !important;padding:0;background:none;border:0;
+    accent-color:var(--blue);
+  }
   .field .sub{font-size:11px;color:#4d5a6e;margin-top:5px}
 
   /* 提示条 */
@@ -204,6 +222,8 @@
       <span>Star</span>
     </a>
     <div class="pill" id="topStatus"><span class="dot" id="topDot"></span><span id="topText">未登录</span></div>
+    <button class="btn ghost" id="btn-pause" style="padding:4px 10px;font-size:11px" title="暂停/继续（关掉或重新打开浏览器）">暂停</button>
+    <button class="btn ghost" id="btn-quit" style="padding:4px 10px;font-size:11px" title="停服务并关掉本工具的浏览器">关闭</button>
   </div>
 
   <!-- 侧栏 -->
@@ -239,20 +259,8 @@
 
         <div class="note" id="login-hint" hidden></div>
 
-        <div class="btn-row" style="margin-bottom:14px">
-          <button class="btn" id="btn-auto">一键就绪</button>
-          <button class="btn ghost" id="btn-attach">接管已开的浏览器</button>
-          <button class="btn ghost" id="btn-open">用验证码登录</button>
-          <button class="btn ghost" id="btn-pause" disabled title="先点「用验证码登录」，浏览器弹出后才能暂停">暂停（关浏览器）</button>
-          <button class="btn" id="btn-resume" style="display:none">继续（重新打开）</button>
-          <button class="btn ghost" id="btn-reset" style="display:none">重新登录</button>
-        </div>
-
         <div id="tabs-box" hidden style="margin-bottom:14px">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-            <span style="font-size:12px;color:#8a99ad">utalk 标签页（点一下切换检测目标）</span>
-            <button class="btn ghost" id="btn-tabs" style="padding:2px 9px;font-size:11px">刷新列表</button>
-          </div>
+          <div style="font-size:12px;color:#8a99ad;margin-bottom:8px">utalk 标签页（点一下切换检测目标）</div>
           <div id="tabs-list" style="display:flex;flex-direction:column;gap:6px"></div>
         </div>
 
@@ -263,34 +271,32 @@
           <span style="color:#4d5a6e;font-size:11px">口语题不授权会一直报「没有权限」</span>
         </div>
 
-        <div class="note" style="margin-bottom:14px">
-          推荐流程：先双击 <b>启动Edge.bat</b> 打开浏览器 → 在里面登录一次 utalk → 回来点「接管已开的浏览器」。
-          之后每次刷课都不会再弹新窗口，也不用重新登录。
-        </div>
-
         <div class="form" id="pwdForm">
           <div class="field">
             <label>账号（手机号）</label>
-            <input type="text" id="user" autocomplete="username" placeholder="选填，仅密码登录用">
+            <input type="text" id="user" autocomplete="username" placeholder="utalk 手机号">
           </div>
           <div class="field">
             <label>密码</label>
-            <input type="password" id="pass" autocomplete="current-password" placeholder="选填">
+            <input type="password" id="pass" autocomplete="current-password" placeholder="utalk 密码">
           </div>
         </div>
         <div class="btn-row" style="margin-top:12px">
-          <button class="btn ghost" id="btn-login">用账号密码登录</button>
-          <span style="font-size:11px;color:#4d5a6e">不记得密码就用上面的验证码登录</span>
+          <button class="btn" id="btn-login">登录</button>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#8a99ad;cursor:pointer">
+            <input type="checkbox" id="remember" style="width:auto;margin:0">
+            记住密码（下次自动登录）
+          </label>
         </div>
 
-        <div class="statusline" id="login-status">点「用验证码登录」开始</div>
+        <div class="statusline" id="login-status">就绪</div>
       </div>
     </div>
 
     <!-- ============ 开始刷课 ============ -->
     <div class="page" id="page-run">
       <div class="page-title">开始刷课</div>
-      <div class="page-desc">勾选要刷的课程，点开始。中途随时可以停。</div>
+      <div class="page-desc">上选要刷的课程，点开始。中途随时可以停。</div>
 
       <div class="courses" id="courses"></div>
 
@@ -312,7 +318,6 @@
         <div class="card-hd"><h3>执行</h3><span class="hint" id="runHint">未开始</span></div>
         <div class="btn-row">
           <button class="btn" id="btn-run">开始刷课</button>
-          <button class="btn danger" id="btn-stop" style="display:none">停止</button>
         </div>
         <div class="prog" id="prog" hidden><i></i></div>
         <div class="statusline" id="run-status">等待登录完成</div>
@@ -359,7 +364,7 @@
               <input type="checkbox" id="autostart" style="width:auto;margin:0">
               登录成功后自动开始刷课
             </label>
-            <div class="sub">勾上之后：点桌面图标 → 输验证码 → 自动开刷，不用点任何按钮</div>
+            <div class="sub">勾上之后：点桌面图标 → 自动登录 → 自动开刷，不用点任何按钮</div>
           </div>
         </div>
       </div>
@@ -377,6 +382,19 @@
     </div>
 
   </div>
+</div>
+
+<!-- 兼容层：这些按钮已从界面移除，但脚本里还引用它们的 id。
+     必须放在 <script> 之前，否则脚本执行时节点还不存在，赋值会抛 null。 -->
+<div id="legacy-hidden" hidden style="display:none">
+  <button id="btn-auto"></button>
+  <button id="btn-attach"></button>
+  <button id="btn-resume"></button>
+  <button id="btn-reset"></button>
+  <button id="btn-tabs"></button>
+  <button id="btn-stop"></button>
+  <button id="btn-reload"></button>
+  <button id="btn-clear"></button>
 </div>
 
 <script>
@@ -599,9 +617,7 @@ function handle(m) {
       setLine($('login-status'), m.error, 'err');
       $('login-hint').hidden = true;
       $('btn-login').disabled = false;
-      $('btn-login').textContent = '用账号密码登录';
-      $('btn-open').disabled = false;
-      $('btn-open').textContent = '用验证码登录';
+      $('btn-login').textContent = '登录';
       $('btn-reset').style.display = 'inline-block';
       setTop('未登录', '');
       break;
@@ -637,8 +653,7 @@ function handle(m) {
     case 'done':
       setLine($('run-status'), '全部完成', 'ok');
       $('runHint').textContent = '已完成';
-      $('btn-stop').style.display = 'none';
-      $('btn-run').disabled = false;
+      setRunBtn(false);
       setTop('已完成', 'on');
       if (m.final) {
         for (const [k, v] of Object.entries(m.final)) {
@@ -653,19 +668,13 @@ function handle(m) {
     case 'error':
       addLog('错误：' + m.msg, 'err');
       setLine($('run-status'), m.msg, 'err');
-      $('btn-run').disabled = false;
-      $('btn-stop').style.display = 'none';
+      setRunBtn(false);
       setTop('出错', '');
       break;
   }
 }
 
 function unlock(name) {
-  $('btn-reset').style.display = 'inline-block';
-  $('btn-pause').style.display = 'inline-block';
-  $('btn-pause').disabled = true;
-  $('btn-pause').title = '已登录，不需要暂停';
-  $('btn-resume').style.display = 'none';
   $('login-hint').hidden = true;
   setLine($('login-status'), `已登录：${name}`, 'ok');
   setLine($('run-status'), '可以开始刷课了');
@@ -673,52 +682,69 @@ function unlock(name) {
   $('stLogin').textContent = name;
   $('stLogin').style.fontSize = '15px';
   addLog(`登录成功：${name}`, 'ok');
+  setPaused(false);
 }
 
 function lock() {
-  $('btn-reset').style.display = 'none';
-  $('btn-pause').style.display = 'inline-block';
-  $('btn-pause').disabled = true;
-  $('btn-pause').title = '先点「用验证码登录」，浏览器弹出后才能暂停';
-  $('btn-resume').style.display = 'none';
   $('login-hint').hidden = true;
   $('btn-login').disabled = false;
-  $('btn-login').textContent = '用账号密码登录';
-  $('btn-open').disabled = false;
-  $('btn-open').textContent = '用验证码登录';
-  $('btn-run').disabled = false;
-  $('btn-stop').style.display = 'none';
+  $('btn-login').textContent = '登录';
   $('prog').hidden = true;
   $('prog').querySelector('i').style.width = '0%';
   setLine($('run-status'), '等待登录完成');
   setTop('未登录', '');
   $('stLogin').textContent = '未登录';
   $('stLogin').style.fontSize = '15px';
+  setRunBtn(false);
 }
 
-/* ---------- 暂停 / 继续 ---------- */
-$('btn-pause').onclick = async () => {
-  $('btn-pause').disabled = true;
-  setLine($('login-status'), '正在暂停…', 'warn');
-  try {
-    await fetch('/api/pause', { method: 'POST' }).catch(() => {});
-  } finally {
-    $('btn-pause').disabled = false;
-  }
-};
+/* ---------- 两个按钮的状态（永不禁用，只换文字） ---------- */
+let isPaused = false;
 
-$('btn-resume').onclick = async () => {
-  $('btn-resume').disabled = true;
-  $('btn-resume').textContent = '正在打开…';
-  setLine($('login-status'), '正在重新打开浏览器…', 'warn');
-  setTop('启动中', 'busy');
-  try {
-    await fetch('/api/resume', { method: 'POST' }).catch(() => {});
-  } finally {
-    setTimeout(() => {
-      $('btn-resume').disabled = false;
-      $('btn-resume').textContent = '继续（重新打开）';
-    }, 3000);
+function setPaused(p) {
+  isPaused = !!p;
+  const b = $('btn-pause');
+  if (!b) return;
+  b.textContent = isPaused ? '继续' : '暂停';
+  b.title = isPaused ? '重新打开浏览器继续' : '关掉浏览器并暂停';
+  b.disabled = false;
+  b.style.display = 'inline-block';
+}
+
+let isRunning = false;
+
+function setRunBtn(run) {
+  isRunning = !!run;
+  const b = $('btn-run');
+  if (!b) return;
+  b.textContent = isRunning ? '停止' : '开始刷课';
+  b.className = isRunning ? 'btn danger' : 'btn';
+  b.disabled = false;
+}
+
+/* ---------- 暂停 / 继续（同一个按钮来回切） ---------- */
+$('btn-pause').onclick = async () => {
+  const b = $('btn-pause');
+  b.disabled = true;
+  if (!isPaused) {
+    setLine($('login-status'), '正在暂停…', 'warn');
+    try {
+      await fetch('/api/pause', { method: 'POST' }).catch(() => {});
+      setPaused(true);
+      addLog('已暂停：浏览器关掉了，任务停住', 'warn');
+    } finally {
+      b.disabled = false;
+    }
+  } else {
+    setLine($('login-status'), '正在重新打开浏览器…', 'warn');
+    setTop('启动中', 'busy');
+    try {
+      await fetch('/api/resume', { method: 'POST' }).catch(() => {});
+      setPaused(false);
+      addLog('已继续：浏览器重新打开', 'ok');
+    } finally {
+      b.disabled = false;
+    }
   }
 };
 
@@ -926,51 +952,65 @@ async function checkLoginAfterAttach() {
   checkMic();
 }
 
-/* ---------- 验证码登录 ---------- */
-$('btn-open').onclick = async () => {
-  $('btn-open').disabled = true;
-  $('btn-open').textContent = '正在打开…';
-  setLine($('login-status'), '正在打开浏览器…', 'warn');
-  setTop('启动中', 'busy');
+/* ---------- 登录（只有账号密码，没有验证码） ---------- */
+const CRED_KEY = 'utalk.cred';
+
+function loadCred() {
+  try {
+    const raw = localStorage.getItem(CRED_KEY);
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    return o && o.u ? o : null;
+  } catch (e) { return null; }
+}
+
+function saveCred(u, p) {
+  if ($('remember').checked) localStorage.setItem(CRED_KEY, JSON.stringify({ u, p }));
+  else localStorage.removeItem(CRED_KEY);
+}
+
+async function doLoginSubmit(user, pass, silent) {
+  const btn = $('btn-login');
+  if (!silent) { btn.disabled = true; btn.textContent = '登录中…'; }
+  setLine($('login-status'), silent ? '自动登录中…' : '正在启动浏览器并填写账号…', 'warn');
+  if (!silent) setTop('启动中', 'busy');
 
   try {
-    await fetch('/api/open-login', { method: 'POST' }).catch(() => {});
-    $('login-hint').hidden = false;
-    $('login-hint').innerHTML =
-      '浏览器窗口已经打开到登录页。在里面选 <b>「验证码登录」</b>，输手机号 → 收短信 → 登录。<br>登录成功后这里会自动亮起来，不用回来点任何按钮。';
-    setLine($('login-status'), '浏览器已打开，请在里面完成验证码登录…', 'warn');
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user, pass }),
+    }).then((x) => x.json()).catch(() => null);
+
+    if (r && r.ok && r.name) {
+      saveCred(user, pass);
+      unlock(r.name);
+      setTop(r.name, 'on');
+      return true;
+    }
+    if (r && r.ok) {
+      saveCred(user, pass);
+      setLine($('login-status'), '浏览器已打开，账号密码已填好，如需滑块请拖一下…', 'warn');
+      return false;
+    }
+    setLine($('login-status'), (r && r.error) || '登录失败', 'err');
+    return false;
   } catch (e) {
     setLine($('login-status'), '请求失败：' + e.message, 'err');
+    return false;
   } finally {
-    $('btn-open').disabled = false;
-    $('btn-open').textContent = '用验证码登录';
+    if (!silent) { btn.disabled = false; btn.textContent = '登录'; }
   }
-};
+}
 
 $('btn-login').onclick = async () => {
-  const user = $('user').value.trim(), pass = $('pass').value;
+  const user = $('user').value.trim();
+  const pass = $('pass').value;
   if (!user || !pass) {
     setLine($('login-status'), '账号或密码为空', 'err');
     return;
   }
-  $('btn-login').disabled = true;
-  $('btn-login').textContent = '登录中…';
-  setLine($('login-status'), '正在启动浏览器并填写账号…', 'warn');
-  setTop('启动中', 'busy');
-
-  try {
-    await fetch('/api/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user, pass }),
-    }).catch(() => {});
-    setLine($('login-status'), '浏览器已打开，账号密码已填好，如需滑块请拖一下…', 'warn');
-  } catch (e) {
-    setLine($('login-status'), '请求失败：' + e.message, 'err');
-  } finally {
-    $('btn-login').disabled = false;
-    $('btn-login').textContent = '用账号密码登录';
-  }
+  await doLoginSubmit(user, pass, false);
 };
 
 $('btn-reset').onclick = async () => {
@@ -987,13 +1027,25 @@ $('btn-reset').onclick = async () => {
 
 /* ---------- 开始 / 停止 ---------- */
 $('btn-run').onclick = async () => {
+  const b = $('btn-run');
+
+  // 已经在跑 → 这一下就是「停止」
+  if (isRunning) {
+    b.disabled = true;
+    setLine($('run-status'), '正在停止…', 'warn');
+    await fetch('/api/stop', { method: 'POST' }).catch(() => {});
+    setTimeout(() => { setRunBtn(false); setTop('已停止', ''); }, 1200);
+    b.disabled = false;
+    return;
+  }
+
   const courses = pickedCourses();
   if (!courses.length) {
     setLine($('run-status'), '至少选一门课', 'err');
     return;
   }
-  $('btn-run').disabled = true;
-  $('btn-stop').style.display = 'inline-block';
+
+  b.disabled = true;
   $('prog').hidden = false;
   $('prog').querySelector('i').style.width = '0%';
   document.querySelector('[data-page="run"]').click();
@@ -1012,15 +1064,17 @@ $('btn-run').onclick = async () => {
 
     if (!r.ok) {
       setLine($('run-status'), r.error || '启动失败', 'err');
-      $('btn-run').disabled = false;
-      $('btn-stop').style.display = 'none';
+      setRunBtn(false);
     } else {
       setLine($('run-status'), '已启动，正在扫描课程…');
       setTop('运行中', 'busy');
+      setRunBtn(true);
     }
   } catch (e) {
     setLine($('run-status'), '请求失败：' + e.message, 'err');
-    $('btn-run').disabled = false;
+    setRunBtn(false);
+  } finally {
+    b.disabled = false;
   }
 };
 
@@ -1104,13 +1158,32 @@ async function autoReady(manual) {
   const autoOn = localStorage.getItem('utalk.autostart') !== '0';   // 默认开
   if (cb) cb.checked = autoOn;
 
-  const r = await autoReady(false);
+  // 把记住的账号密码填回表单
+  const cred = loadCred();
+  if (cred) {
+    $('user').value = cred.u || '';
+    $('pass').value = cred.p || '';
+    if ($('remember')) $('remember').checked = true;
+  }
+
+  let r = await autoReady(false);
+
+  // 没登录但有记住的密码 → 自动登录，不用点任何按钮
+  if (r && !r.loggedIn && r.needLogin && cred && cred.u && cred.p) {
+    addLog('用记住的账号自动登录…', 'sys');
+    const okNow = await doLoginSubmit(cred.u, cred.p, true);
+    if (okNow) {
+      r = { loggedIn: true, name: (($('stLogin') || {}).textContent || '已登录') };
+      addLog('自动登录成功', 'ok');
+    } else {
+      addLog('自动登录没成功，密码可能变了，手动点「登录」', 'warn');
+    }
+  }
 
   const s = await fetch('/api/state').then((x) => x.json()).catch(() => null);
   if (s && s.running) {
     setTop('运行中', 'busy');
-    $('btn-run').disabled = true;
-    $('btn-stop').style.display = 'inline-block';
+    setRunBtn(true);
     return;
   }
 
@@ -1118,10 +1191,10 @@ async function autoReady(manual) {
   if (autoOn && r && r.loggedIn) {
     const picked = pickedCourses();
     if (picked.length) {
-      addLog('自动开始刷课（设置里勾了「登录成功后自动开始」）', 'ok');
+      addLog('自动开始刷课（设置里上了「登录成功后自动开始」）', 'ok');
       setTimeout(() => { try { $('btn-run').click(); } catch (e) {} }, 1500);
     } else {
-      addLog('已登录，但没有勾选课程，去「开始刷课」页选一门', 'warn');
+      addLog('已登录，但没有上选课程，去「开始刷课」页选一门', 'warn');
     }
   }
 })();
@@ -1130,6 +1203,20 @@ if ($('autostart')) {
   $('autostart').onchange = () => {
     localStorage.setItem('utalk.autostart', $('autostart').checked ? '1' : '0');
     addLog($('autostart').checked ? '已开启：登录后自动开始' : '已关闭：登录后不自动开始', 'sys');
+  };
+}
+
+/* ---------- 随时关闭：停任务 + 关本工具的浏览器 + 退服务 ---------- */
+if ($('btn-quit')) {
+  $('btn-quit').onclick = async () => {
+    if (!confirm('关闭后：\n· 正在跑的任务停止\n· 本工具的 Edge 窗口关掉\n· 面板服务退出\n\n你自己其他的 Edge 窗口不受影响。\n\n确定？')) return;
+    $('btn-quit').disabled = true;
+    $('btn-quit').textContent = '关闭中…';
+    try { await fetch('/api/shutdown?browser=1', { method: 'POST' }); } catch (e) {}
+    document.body.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:center;height:100vh;' +
+      'font:14px/1.8 -apple-system,\'Microsoft YaHei\',sans-serif;color:#7d8a9c;text-align:center">' +
+      '<div>已关闭。<br><span style="font-size:12px">双击桌面「Utalk 刷课」可重新启动。</span></div></div>';
   };
 }
 
@@ -1144,5 +1231,6 @@ if ($('btn-auto')) {
   };
 }
 </script>
+
 </body>
 </html>

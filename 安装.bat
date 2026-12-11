@@ -112,7 +112,7 @@ set "RUNNING=0"
 for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":7788" ^| findstr "LISTENING"') do set RUNNING=1
 
 if "!RUNNING!"=="1" (
-    echo   7788 已在运行，直接打开
+    echo   7788 已刚运行，直接打开
 ) else (
     start "Utalk面板" /min cmd /c "cd /d "%~dp0" && set CDP_PORT=9223 && node server.mjs"
     timeout /t 5 >nul
@@ -137,14 +137,14 @@ echo.
 echo   面板地址: http://127.0.0.1:7788
 echo.
 echo   接下来做两件事：
-echo     1. 在刚弹出的 Edge 窗口里用「验证码登录」登进 utalk
+echo     1. 刚刚弹出的 Edge 窗口里用「验证码登录」登进 utalk
 echo     2. 回面板点「接管已开的浏览器」，然后点「开始刷课」
 echo.
-echo   正在打开面板...
+echo   正刚打开面板...
 timeout /t 2 >nul
 start "" "http://127.0.0.1:7788"
 
 echo.
-echo   这个窗口可以关了，面板服务在后台跑。
+echo   这个窗口可以关了，面板服务刚后台跑。
 echo.
 pause
