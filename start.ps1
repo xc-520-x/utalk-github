@@ -43,12 +43,17 @@ function Wait-Port([int]$p, [int]$maxMs) {
 # ---- 1) Edge ----
 $needEdge = -not (Test-Port $port)
 if ($needEdge) {
-    Start-Process -FilePath $edge -ArgumentList @(
-        "--remote-debugging-port=$port",
-        "--user-data-dir=$udd",
-        "--use-fake-ui-for-media-stream",
-        "https://utalk.unipus.cn/page/homePage.html"
-    )
+    # -WindowStyle Normal 不能省：本脚本由 wscript 以隐藏方式拉起，
+    # 子进程会继承 SW_HIDE/SW_SHOWMINNOACTIVE，Edge 窗口一出生就是最小化的，
+    # 用户双击图标后屏幕上看不到任何变化。
+    Start-Process -FilePath $edge `
+        -ArgumentList @(
+            "--remote-debugging-port=$port",
+            "--user-data-dir=$udd",
+            "--use-fake-ui-for-media-stream",
+            "https://utalk.unipus.cn/page/homePage.html"
+        ) `
+        -WindowStyle Normal
 }
 
 # ---- 2) 服务 ----
@@ -108,6 +113,7 @@ public class UeWin {
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 }
 '@
@@ -124,12 +130,19 @@ public class UeWin {
 
     if ($w -and $w.MainWindowHandle -ne 0) {
         $h = $w.MainWindowHandle
-        for ($try = 1; $try -le 4; $try++) {
-            [UeWin]::ShowWindowAsync($h, 9) | Out-Null            # SW_RESTORE 还原
+        for ($try = 1; $try -le 6; $try++) {
+            # 最小化的话先还原。只看前台句柄不够——最小化的窗口也可以是前台窗口。
+            if ([UeWin]::IsIconic($h)) {
+                [UeWin]::ShowWindowAsync($h, 9) | Out-Null      # SW_RESTORE
+                Start-Sleep -Milliseconds 250
+            }
+            [UeWin]::ShowWindowAsync($h, 5) | Out-Null          # SW_SHOW
             [UeWin]::BringWindowToTop($h) | Out-Null
             [UeWin]::SetForegroundWindow($h) | Out-Null
             Start-Sleep -Milliseconds 250
-            if ([UeWin]::GetForegroundWindow() -eq $h) { break }
+
+            if (-not [UeWin]::IsIconic($h) -and [UeWin]::GetForegroundWindow() -eq $h) { break }
+
             # 前台锁：模拟按一下 Alt 再松开，解除锁定后重试
             [UeWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
             [UeWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
