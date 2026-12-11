@@ -76,12 +76,18 @@ if ($needServer) {
 if ($needServer) { Wait-Port 7788 15000 | Out-Null }
 $serverOk = Test-Port 7788
 
-# ---- 4) 在 Edge 里开面板标签 ----
+# ---- 4) 在 Edge 里开面板标签，并把它拉到前台 ----
 $opened = $false
 if ($serverOk -and (Wait-Port $port 12000)) {
     for ($i = 1; $i -le 4; $i++) {
         try {
-            Invoke-WebRequest -Method Put -Uri "http://127.0.0.1:$port/json/new?$panel" -TimeoutSec 6 -UseBasicParsing | Out-Null
+            $resp = Invoke-WebRequest -Method Put -Uri "http://127.0.0.1:$port/json/new?$panel" -TimeoutSec 6 -UseBasicParsing
+            $tgt = ''
+            try { $tgt = ($resp.Content | ConvertFrom-Json).id } catch {}
+            # 让这个标签成为当前标签
+            if ($tgt) {
+                Invoke-WebRequest -Uri "http://127.0.0.1:$port/json/activate/$tgt" -UseBasicParsing -TimeoutSec 4 | Out-Null
+            }
             $opened = $true
             break
         } catch {
@@ -90,5 +96,47 @@ if ($serverOk -and (Wait-Port $port 12000)) {
     }
 }
 
-# ---- 5) 兜底：CDP 不通就用默认浏览器 ----
+# ---- 5) 把 Edge 窗口提到最前面 ----
+# 不做这一步，窗口虽然建出来了但压在你其他窗口下面，看起来就像"点了没反应"。
+# WScript.Shell.AppActivate 会被 Windows 前台锁挡住，所以直接用 user32。
+if ($opened) {
+    $sig = @'
+using System;
+using System.Runtime.InteropServices;
+public class UeWin {
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+}
+'@
+    Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue
+
+    $w = $null
+    for ($k = 0; $k -lt 15; $k++) {
+        $w = Get-Process msedge -ErrorAction SilentlyContinue |
+             Where-Object { $_.MainWindowTitle -like '*Utalk 刷课面板*' } |
+             Select-Object -First 1
+        if ($w -and $w.MainWindowHandle -ne 0) { break }
+        Start-Sleep -Milliseconds 400
+    }
+
+    if ($w -and $w.MainWindowHandle -ne 0) {
+        $h = $w.MainWindowHandle
+        for ($try = 1; $try -le 4; $try++) {
+            [UeWin]::ShowWindowAsync($h, 9) | Out-Null            # SW_RESTORE 还原
+            [UeWin]::BringWindowToTop($h) | Out-Null
+            [UeWin]::SetForegroundWindow($h) | Out-Null
+            Start-Sleep -Milliseconds 250
+            if ([UeWin]::GetForegroundWindow() -eq $h) { break }
+            # 前台锁：模拟按一下 Alt 再松开，解除锁定后重试
+            [UeWin]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+            [UeWin]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 150
+        }
+    }
+}
+
+# ---- 6) 兜底：CDP 不通就用默认浏览器 ----
 if (-not $opened) { Start-Process $panel }
