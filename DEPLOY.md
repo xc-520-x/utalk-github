@@ -41,30 +41,34 @@ Test-Path .\node_modules\express
 两个都要返回 True。
 如果 npm install 报错或超过 5 分钟，去掉 --registry 参数再试一次，还失败就停下来告诉我。
 
-【第 4 步：启动浏览器】
-$E = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-if (-not (Test-Path $E)) { $E = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
-$U = "$env:LOCALAPPDATA\utalk-edge-profile"
-if (-not (Test-Path $U)) { New-Item -ItemType Directory $U -Force | Out-Null }
-Start-Process $E -ArgumentList "--remote-debugging-port=9223","--user-data-dir=$U","--use-fake-ui-for-media-stream","https://utalk.unipus.cn/page/homePage.html"
-Start-Sleep -Seconds 10
+【第 4 步：创建桌面图标】
+powershell -ExecutionPolicy Bypass -File .\创建桌面图标.ps1
+这一步会生成隐藏启动器 + 桌面快捷方式，把输出全部贴给我。
+预期看到：
+  vbs 是 UTF-16 LE : True
+  快捷方式存在      : True
+  指向              : C:\Windows\System32\wscript.exe
+如果报错，多半是 start.ps1 缺失或 PowerShell 执行策略被拦，把报错贴给我。
 
---use-fake-ui-for-media-stream 不能省。口语题要录音，少了它会整轮报「没有权限」。
+【第 5 步：一键启动 + 替我把面板打开】
+第一步，起服务（等价于双击桌面图标）：
+powershell -ExecutionPolicy Bypass -File .\start.ps1
 
-验证：
-(Invoke-WebRequest http://127.0.0.1:9223/json/version -UseBasicParsing).Content
-预期返回一段 JSON，里面有 "Browser":"Edg/..."。
-重点看 User-Agent：如果有 HeadlessChrome 字样，说明是无头模式，告诉我重新开普通窗口。
-如果这一步报错连不上 9223，把错误贴给我。
+第二步，由你直接帮我打开面板（这一步必须你做，别指望桌面图标）：
+Start-Process 'http://127.0.0.1:7788/'
+如果你有自己能控制的浏览器（比如 ego-browser），用它打开 http://127.0.0.1:7788/ 更稳。
 
-【第 5 步：启动面板服务】
-注意：这一步必须用 Start-Process 后台启动，不要直接运行 npm start，那样会卡住会话。
-Start-Process cmd.exe -ArgumentList '/c',"cd /d `"$PWD`" && set CDP_PORT=9223 && node server.mjs > server.out.log 2> server.err.log" -WindowStyle Hidden
-Start-Sleep -Seconds 6
-验证：
-(Invoke-WebRequest http://127.0.0.1:7788/api/state -UseBasicParsing).StatusCode
-预期返回 200。
-如果失败，把 Get-Content .\server.err.log 的内容贴给我。
+为什么这步要你来做：桌面图标在某些机器上会被 Windows 前台锁挡住 ——
+服务起来了、窗口也建了，但不弹到最前，用户看着就像「点了没反应」。
+
+打开后确认：
+- 页面标题是「Utalk 刷课面板」→ 成功
+- 打不开 → 先用这个循环等最多 20 秒：
+  for ($i=0; $i -lt 40; $i++) { try { (Invoke-WebRequest http://127.0.0.1:7788/api/state -UseBasicParsing -TimeoutSec 2).StatusCode; break } catch { Start-Sleep -Milliseconds 500 } }
+- 还是连不上，把 Get-Content .\server.err.log 的内容贴给我。
+
+注意：不要自己另起 Edge，也不要手拼 --remote-debugging-port，
+start.ps1 已经处理了端口、profile、麦克风参数和 NO_PROXY 重复键的坑。
 
 【第 6 步：一键就绪（接管 + 麦克风 + 认登录，一次搞定）】
 Invoke-RestMethod http://127.0.0.1:7788/api/auto -Method POST

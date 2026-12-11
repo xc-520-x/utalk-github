@@ -57,18 +57,27 @@ powershell -ExecutionPolicy Bypass -File .\创建桌面图标.ps1
   指向              : C:\Windows\System32\wscript.exe
 如果报错，多半是 start.ps1 缺失或 PowerShell 执行策略被拦，把报错贴给我。
 
-【第 5 步：一键启动】
-直接跑（等价于双击桌面图标）：
+【第 5 步：一键启动 + 替我把面板打开】
+第一步，起服务：
 powershell -ExecutionPolicy Bypass -File .\start.ps1
-start.ps1 会自己起服务、起 Edge、打开面板，不需要你另开浏览器。
-等它返回后验证（最多等 20 秒，用这个循环）：
-for ($i=0; $i -lt 40; $i++) { try { (Invoke-WebRequest http://127.0.0.1:7788/api/state -UseBasicParsing -TimeoutSec 2).StatusCode; break } catch { Start-Sleep -Milliseconds 500 } }
-预期返回 200。
-如果一直连不上，把 Get-Content .\server.err.log 的内容贴给我。
 
-注意：不要自己再 Start-Process 开 Edge，也不要手拼 --remote-debugging-port，
-start.ps1 里已经处理了端口和环境变量（这台机器有 NO_PROXY/no_proxy 大小写重复的坑，
-手拼容易踩）。
+第二步，由你直接帮我打开面板（这一步必须你做，别指望桌面图标）：
+Start-Process 'http://127.0.0.1:7788/'
+如果你有自己能控制的浏览器（比如 ego-browser），用它打开 http://127.0.0.1:7788/ 更稳。
+
+为什么这步要你来做：桌面图标在某些机器上会被 Windows 前台锁挡住 ——
+服务起来了、窗口也建了，但不弹到最前，用户看着就像「点了没反应」。
+你去开，就绕过了这个问题。
+
+打开后确认：
+- 页面标题是「Utalk 刷课面板」→ 成功，继续第 6 步
+- 打不开 → 先用这个循环等最多 20 秒：
+  for ($i=0; $i -lt 40; $i++) { try { (Invoke-WebRequest http://127.0.0.1:7788/api/state -UseBasicParsing -TimeoutSec 2).StatusCode; break } catch { Start-Sleep -Milliseconds 500 } }
+- 还是连不上，把 Get-Content .\server.err.log 的内容贴给我。
+
+注意：不要自己另起 Edge，也不要手拼 --remote-debugging-port。
+start.ps1 已经处理了端口、profile、麦克风参数，还有这台机器
+NO_PROXY/no_proxy 大小写重复导致 Start-Process 崩的坑。
 
 【第 6 步：一键就绪（接管 + 麦克风 + 认登录，一次搞定）】
 Invoke-RestMethod http://127.0.0.1:7788/api/auto -Method POST
@@ -375,6 +384,25 @@ powershell -ExecutionPolicy Bypass -File .\创建桌面图标.ps1
 ---
 
 ## 常见问题
+
+**Q：双击桌面图标没反应，屏幕上看不到面板**
+
+服务其实起来了，窗口也建了，只是被 Windows 前台锁挡在别的窗口后面（尤其你的编辑器/IDE 最大化时）。
+
+**不用修图标，直接开**：
+
+```powershell
+Start-Process 'http://127.0.0.1:7788/'
+```
+
+或者让 agent 帮你开。先确认服务在跑：
+
+```powershell
+(Invoke-WebRequest http://127.0.0.1:7788/api/state -UseBasicParsing).StatusCode
+# 200 = 服务正常，只是窗口没到前面
+```
+
+`200` 但看不到面板，就是纯显示问题，浏览器手动输 `http://127.0.0.1:7788` 一定打得开。
 
 **Q：接管时报「端口 9223 上没有可连接的浏览器」**
 
