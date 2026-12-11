@@ -1,16 +1,16 @@
-﻿# Utalk 刷课 · 一键启动（加速版）
-# 目标：面板尽快出现，不阻塞在 Edge 冷启动上。
+﻿# Utalk 刷课 · 一键启动
 #
-# 优化点：
-#   1. 端口探测用 TcpClient（~1ms），不用 Get-NetTCPConnection（~200-400ms/次）
-#   2. 服务和 Edge 并行起，不串行等
-#   3. 服务一就绪立刻打开面板，不等 Edge
-#   4. node 直接起进程，不经 cmd /c 包一层
-#   5. 热启动（服务已在跑）只做「探测 + 开面板」，~0.3 秒
+# 顺序（并行起见先起 Edge，它最慢）：
+#   1. Edge 没起就起（带 9223）
+#   2. 服务没起就起（隐藏）
+#   3. 等两个端口都就绪
+#   4. 用 CDP 在 Edge 里新开一个面板标签页 —— 保证你眼前能看到
+#      不开在默认浏览器里，因为默认浏览器不确定，还可能把标签开在后台
 $ErrorActionPreference = 'SilentlyContinue'
 
 $d    = 'D:\大肥鱼\utalk-github'
 $port = 9223
+$panel = 'http://127.0.0.1:7788/'
 
 $edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
 if (-not (Test-Path $edge)) { $edge = 'C:\Program Files\Microsoft\Edge\Application\msedge.exe' }
@@ -40,12 +40,23 @@ function Wait-Port([int]$p, [int]$maxMs) {
     return $false
 }
 
-# ---- 1) 服务：没起就起（后台隐藏） ----
+# ---- 1) Edge ----
+$needEdge = -not (Test-Port $port)
+if ($needEdge) {
+    Start-Process -FilePath $edge -ArgumentList @(
+        "--remote-debugging-port=$port",
+        "--user-data-dir=$udd",
+        "--use-fake-ui-for-media-stream",
+        "https://utalk.unipus.cn/page/homePage.html"
+    )
+}
+
+# ---- 2) 服务 ----
 $needServer = -not (Test-Port 7788)
 if ($needServer) {
     # 这台机器同时有 NO_PROXY 和 no_proxy（还有 HTTP(S)_PROXY 大小写两份）。
     # PowerShell 5.1 的 Start-Process 带 -RedirectStandard* 时按不区分大小写建环境字典，
-    # 遇到同名键直接抛「已添加项」，node 就起不来。先删掉小写重复项。
+    # 遇到同名键直接抛「已添加项」，node 就起不来。先删小写重复项。
     foreach ($k in @('no_proxy', 'http_proxy', 'https_proxy')) {
         if ([Environment]::GetEnvironmentVariable($k, 'Process')) {
             [Environment]::SetEnvironmentVariable($k, $null, 'Process')
@@ -61,16 +72,23 @@ if ($needServer) {
         -WindowStyle Hidden
 }
 
-# ---- 2) Edge：没起就起（不阻塞） ----
-if (-not (Test-Port $port)) {
-    Start-Process -FilePath $edge -ArgumentList @(
-        "--remote-debugging-port=$port",
-        "--user-data-dir=$udd",
-        "--use-fake-ui-for-media-stream",
-        "https://utalk.unipus.cn/page/homePage.html"
-    )
+# ---- 3) 等服务就绪（面板能不能打开全看它） ----
+if ($needServer) { Wait-Port 7788 15000 | Out-Null }
+$serverOk = Test-Port 7788
+
+# ---- 4) 在 Edge 里开面板标签 ----
+$opened = $false
+if ($serverOk -and (Wait-Port $port 12000)) {
+    for ($i = 1; $i -le 4; $i++) {
+        try {
+            Invoke-WebRequest -Method Put -Uri "http://127.0.0.1:$port/json/new?$panel" -TimeoutSec 6 -UseBasicParsing | Out-Null
+            $opened = $true
+            break
+        } catch {
+            Start-Sleep -Milliseconds 600
+        }
+    }
 }
 
-# ---- 3) 等服务就绪后立刻开面板 ----
-if ($needServer) { Wait-Port 7788 12000 | Out-Null }
-Start-Process 'http://127.0.0.1:7788'
+# ---- 5) 兜底：CDP 不通就用默认浏览器 ----
+if (-not $opened) { Start-Process $panel }
